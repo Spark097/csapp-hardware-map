@@ -140,6 +140,12 @@ if (!Array.isArray(layers)) {
             errors.push(`${fTag}.steps 必须是非空数组`);
             return;
           }
+          if (flow.lanes !== undefined) {
+            if (!Array.isArray(flow.lanes) || flow.lanes.length === 0 || flow.lanes.some((l) => typeof l !== "string" || !l.trim())) {
+              errors.push(`${fTag}.lanes 必须是非空字符串数组`);
+            }
+          }
+          const laneCount = Array.isArray(flow.lanes) ? flow.lanes.length : 0;
           flow.steps.forEach((step, si) => {
             const sTag = `${fTag}.steps[${si}]`;
             if (!step || typeof step !== "object" || Array.isArray(step)) {
@@ -174,6 +180,16 @@ if (!Array.isArray(layers)) {
               const sideNodes = layer.side && Array.isArray(layer.side.nodes) ? layer.side.nodes : [];
               if (typeof step.side !== "string" || !sideNodes.includes(step.side)) {
                 errors.push(`${sTag}.side 节点 "${step.side}" 不在 side.nodes 中`);
+              }
+            }
+            if (step.lane !== undefined) {
+              if (!Number.isInteger(step.lane) || step.lane < 0 || step.lane >= laneCount) {
+                errors.push(`${sTag}.lane 索引 ${step.lane} 越界（需为 0..${Math.max(0, laneCount - 1)}）`);
+              }
+            }
+            if (step.cross !== undefined) {
+              if (!Number.isInteger(step.cross) || step.cross < 0 || step.cross >= laneCount) {
+                errors.push(`${sTag}.cross 索引 ${step.cross} 越界（需为 0..${Math.max(0, laneCount - 1)}）`);
               }
             }
           });

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CSAPP 计算机系统硬件底图（第 0 课）</title>
+  <title>CS:APP 硬件底图（交互式学习地图）</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -392,6 +392,26 @@
       stroke-width: 3.5;
       pointer-events: none;
     }
+    #flow-lanes-wrap {
+      display: none;
+      border: 1px solid #e4dfd4;
+      border-radius: 5px;
+      background: #ffffff;
+      padding: 6px;
+    }
+    .lane-svg { width: 100%; height: auto; display: block; }
+    .lane-step { cursor: pointer; }
+    .lane-step rect { transition: fill 0.12s, stroke 0.12s; }
+    .lane-step.upcoming rect { fill: #f8f6f1; stroke: #d6d0c4; stroke-width: 1.2; }
+    .lane-step.upcoming text { fill: #787166; }
+    .lane-step.done rect { fill: #fff7ed; stroke: #fdba74; stroke-width: 1.4; }
+    .lane-step.done text { fill: #9a3412; }
+    .lane-step.current rect { fill: #ffedd5; stroke: #ea580c; stroke-width: 2.2; }
+    .lane-step.current text { fill: #7c2d12; font-weight: 700; }
+    .lane-cross { fill: none; transition: stroke 0.12s; }
+    .lane-cross.upcoming { stroke: #cbd5e1; stroke-width: 1.3; stroke-dasharray: 3 3; }
+    .lane-cross.done { stroke: #fb923c; stroke-width: 1.8; }
+    .lane-cross.current { stroke: #ea580c; stroke-width: 2.4; }
   </style>
 </head>
 <body>
@@ -449,6 +469,7 @@
             <span id="flow-step-counter"></span>
           </div>
           <div id="flow-step-text" class="flow-step-text"></div>
+          <div id="flow-lanes-wrap"></div>
           <div class="flow-controls">
             <button id="btn-flow-prev" class="flow-btn">← 上一步</button>
             <button id="btn-flow-next" class="flow-btn primary">下一步 →</button>
@@ -572,6 +593,12 @@
                 errors.push(`${fTag} 格式错误（需包含 name 与 steps 数组）`);
                 return;
               }
+              if (flow.lanes !== undefined) {
+                if (!Array.isArray(flow.lanes) || flow.lanes.length === 0 || flow.lanes.some((l) => typeof l !== "string" || !l.trim())) {
+                  errors.push(`${fTag}.lanes 必须是非空字符串数组`);
+                }
+              }
+              const laneCount = Array.isArray(flow.lanes) ? flow.lanes.length : 0;
               flow.steps.forEach((step, si) => {
                 const sTag = `${fTag}.steps[${si}]`;
                 if (!step || typeof step !== "object") {
@@ -598,6 +625,16 @@
                 }
                 if (step.side !== undefined && !sideNodeSet.has(step.side)) {
                   errors.push(`${sTag}.side 节点 "${step.side}" 不在 side.nodes 中`);
+                }
+                if (step.lane !== undefined) {
+                  if (!Number.isInteger(step.lane) || step.lane < 0 || step.lane >= laneCount) {
+                    errors.push(`${sTag}.lane 索引 ${step.lane} 越界（需为 0..${Math.max(0, laneCount - 1)}）`);
+                  }
+                }
+                if (step.cross !== undefined) {
+                  if (!Number.isInteger(step.cross) || step.cross < 0 || step.cross >= laneCount) {
+                    errors.push(`${sTag}.cross 索引 ${step.cross} 越界（需为 0..${Math.max(0, laneCount - 1)}）`);
+                  }
                 }
               });
             });
@@ -1445,6 +1482,114 @@
 
     let activeFlow = null; // { layer, flowIdx, stepIdx }
 
+    function renderFlowLanes(flow, curIdx) {
+      const wrap = document.getElementById("flow-lanes-wrap");
+      if (!wrap) return;
+      const lanes = (flow && Array.isArray(flow.lanes)) ? flow.lanes : [];
+      const steps = (flow && Array.isArray(flow.steps)) ? flow.steps : [];
+      if (lanes.length === 0 || steps.length === 0) {
+        wrap.style.display = "none";
+        wrap.innerHTML = "";
+        return;
+      }
+
+      wrap.style.display = "block";
+      wrap.innerHTML = "";
+
+      const colW = 104;
+      const padX = 8;
+      const headerH = 26;
+      const rowH = 32;
+      const padBottom = 10;
+      const svgW = padX * 2 + lanes.length * colW;
+      const svgH = headerH + steps.length * rowH + padBottom;
+
+      const svg = svgEl("svg", {
+        class: "lane-svg",
+        viewBox: `0 0 ${svgW} ${svgH}`,
+        xmlns: "http://www.w3.org/2000/svg"
+      });
+
+      const defs = svgEl("defs");
+      [
+        ["lane-arr-upcoming", "#cbd5e1"],
+        ["lane-arr-done", "#fb923c"],
+        ["lane-arr-current", "#ea580c"]
+      ].forEach(([id, fill]) => {
+        const m = svgEl("marker", {
+          id, viewBox: "0 0 10 10",
+          refX: 8, refY: 5, markerWidth: 5, markerHeight: 5, orient: "auto-start-reverse"
+        });
+        m.appendChild(svgEl("path", { d: "M 0 1 L 10 5 L 0 9 z", fill }));
+        defs.appendChild(m);
+      });
+      svg.appendChild(defs);
+
+      // 泳道背景列、标题与竖向生命线
+      lanes.forEach((laneName, li) => {
+        const x = padX + li * colW;
+        const cx = x + colW / 2;
+        if (li % 2 === 1) {
+          svg.appendChild(svgEl("rect", {
+            x, y: 0, width: colW, height: svgH,
+            fill: "#f8f6f1", opacity: 0.7
+          }));
+        }
+        svg.appendChild(svgEl("rect", {
+          x: x + 2, y: 2, width: colW - 4, height: headerH - 4, rx: 4,
+          fill: "#f3f0e8", stroke: "#ddd6c8", "stroke-width": 1
+        }));
+        svg.appendChild(svgEl("text", {
+          x: cx, y: 17, fill: "#47433c", "font-size": 10, "font-weight": 700, "text-anchor": "middle"
+        }, laneName));
+        svg.appendChild(svgEl("line", {
+          x1: cx, y1: headerH, x2: cx, y2: svgH - 4,
+          stroke: "#e2dcd0", "stroke-width": 1.2, "stroke-dasharray": "3 3"
+        }));
+      });
+
+      // 逐行绘制步骤块与 cross 跨泳道箭头
+      steps.forEach((st, si) => {
+        const laneIdx = Number.isInteger(st.lane) && st.lane >= 0 && st.lane < lanes.length ? st.lane : 0;
+        const state = si === curIdx ? "current" : (si < curIdx ? "done" : "upcoming");
+        const boxW = colW - 12;
+        const boxH = 22;
+        const bx = padX + laneIdx * colW + 6;
+        const by = headerH + si * rowH + (rowH - boxH) / 2;
+        const cy = by + boxH / 2;
+
+        // 跨泳道箭头（lane -> cross）
+        if (Number.isInteger(st.cross) && st.cross >= 0 && st.cross < lanes.length && st.cross !== laneIdx) {
+          const goingRight = st.cross > laneIdx;
+          const x1 = goingRight ? bx + boxW : bx;
+          const targetCx = padX + st.cross * colW + colW / 2;
+          svg.appendChild(svgEl("line", {
+            x1, y1: cy, x2: targetCx, y2: cy,
+            class: `lane-cross ${state}`,
+            "data-step": si,
+            "data-from-lane": laneIdx,
+            "data-to-lane": st.cross,
+            "marker-end": `url(#lane-arr-${state})`
+          }));
+        }
+
+        const sg = svgEl("g", { class: `lane-step ${state}`, "data-step": si, "data-lane": laneIdx });
+        sg.appendChild(svgEl("rect", { x: bx, y: by, width: boxW, height: boxH, rx: 4 }));
+        const shortLabel = (st.label || `步骤 ${si + 1}`).slice(0, 10);
+        sg.appendChild(svgEl("text", {
+          x: bx + boxW / 2, y: cy + 3.5, "font-size": 9.5, "text-anchor": "middle"
+        }, shortLabel));
+        sg.addEventListener("click", () => {
+          if (!activeFlow) return;
+          activeFlow.stepIdx = si;
+          renderActiveFlow();
+        });
+        svg.appendChild(sg);
+      });
+
+      wrap.appendChild(svg);
+    }
+
     function stopFlow() {
       activeFlow = null;
       const fg = document.getElementById("layer-flow");
@@ -1453,6 +1598,7 @@
       if (og) og.style.opacity = "1";
       const player = document.getElementById("flow-player");
       if (player) player.style.display = "none";
+      renderFlowLanes(null, -1);
       updateSideFlowHighlight(null);
       const selectedLayer = LAYERS.find((l) => l.id === selectedLayerId);
       renderFlowsPanel(selectedLayer || null);
@@ -1551,6 +1697,8 @@
 
       // 同步高亮副图对应节点与走过的边（step 无 side 时副图保持原样）
       updateSideFlowHighlight(curStep.side || null);
+      // 渲染泳道图（若该流程定义了 lanes）
+      renderFlowLanes(flow, curIdx);
 
       // 更新右侧栏播放器内容
       player.style.display = "flex";
