@@ -287,6 +287,96 @@
       color: #92400e;
       margin-bottom: 3px;
     }
+    #flows-box {
+      display: none;
+      border: 1px solid #ddd6c8;
+      border-radius: 6px;
+      background: #fbf9f5;
+      padding: 10px;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .flows-header {
+      font-size: 11px;
+      font-weight: 600;
+      color: #6b655c;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .flow-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: 5px;
+      background: #ffffff;
+      border: 1px solid #e4dfd4;
+      font-size: 12px;
+    }
+    .flow-row.playing {
+      border-color: #ea580c;
+      background: #fff7ed;
+    }
+    .flow-name {
+      font-weight: 600;
+      color: #1f2328;
+      flex: 1;
+      min-width: 0;
+    }
+    .flow-btn {
+      background: #ffffff;
+      color: #374151;
+      border: 1px solid #d1cac0;
+      border-radius: 5px;
+      padding: 3px 9px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.12s;
+    }
+    .flow-btn:hover:not(:disabled) { background: #efece5; border-color: #b8b0a2; }
+    .flow-btn.primary { background: #ea580c; border-color: #ea580c; color: #ffffff; }
+    .flow-btn.primary:hover:not(:disabled) { background: #c2410c; }
+    .flow-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    #flow-player {
+      display: none;
+      border-top: 1px solid #e6e0d4;
+      padding-top: 8px;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .flow-step-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: #9a3412;
+      font-weight: 700;
+    }
+    .flow-step-text {
+      font-size: 12px;
+      line-height: 1.6;
+      color: #1f2328;
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+      border-radius: 5px;
+      padding: 8px 10px;
+    }
+    .flow-controls {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .flow-controls .flow-btn { flex: 1; text-align: center; }
+    .flow-active-ring {
+      fill: rgba(234, 88, 12, 0.1);
+      stroke: #ea580c;
+      stroke-width: 3.5;
+      pointer-events: none;
+    }
   </style>
 </head>
 <body>
@@ -301,10 +391,19 @@
     <div id="canvas-wrap">
       <svg id="map" viewBox="0 0 1600 900" xmlns="http://www.w3.org/2000/svg">
         <defs id="svg-defs"></defs>
+        <defs id="flow-defs">
+          <marker id="flow-arrow-past" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8"></path>
+          </marker>
+          <marker id="flow-arrow-active" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#ea580c"></path>
+          </marker>
+        </defs>
         <g id="layer-zones"></g>
         <g id="layer-wires"></g>
         <g id="layer-nodes"></g>
         <g id="layer-overlays"></g>
+        <g id="layer-flow"></g>
         <g id="layer-anchor-highlight"></g>
       </svg>
     </div>
@@ -323,6 +422,26 @@
         <summary id="terms-summary">术语表</summary>
         <div id="terms-list"></div>
       </details>
+      <div id="flows-box">
+        <div class="flows-header">
+          <span>交互流程 (FLOWS)</span>
+          <span style="color:#9a3412;">支持键盘 ← → 翻步</span>
+        </div>
+        <div id="flows-list"></div>
+        <div id="flow-player">
+          <div class="flow-step-meta">
+            <span id="flow-step-label"></span>
+            <span id="flow-step-counter"></span>
+          </div>
+          <div id="flow-step-text" class="flow-step-text"></div>
+          <div class="flow-controls">
+            <button id="btn-flow-prev" class="flow-btn">← 上一步</button>
+            <button id="btn-flow-next" class="flow-btn primary">下一步 →</button>
+            <button id="btn-flow-restart" class="flow-btn">重来</button>
+            <button id="btn-flow-stop" class="flow-btn">退出</button>
+          </div>
+        </div>
+      </div>
       <div id="side-diagram"></div>
     </div>
   </div>
@@ -425,6 +544,41 @@
                 }
               });
             }
+          }
+
+          if (Array.isArray(layer.flows)) {
+            layer.flows.forEach((flow, fi) => {
+              const fTag = `${tag} -> flows[${fi}]`;
+              if (!flow || typeof flow !== "object" || !Array.isArray(flow.steps)) {
+                errors.push(`${fTag} 格式错误（需包含 name 与 steps 数组）`);
+                return;
+              }
+              flow.steps.forEach((step, si) => {
+                const sTag = `${fTag}.steps[${si}]`;
+                if (!step || typeof step !== "object") {
+                  errors.push(`${sTag} 必须是对象`);
+                  return;
+                }
+                const hasEdge = step.from !== undefined || step.to !== undefined;
+                const hasAt = step.at !== undefined;
+                if (!hasEdge && !hasAt) {
+                  errors.push(`${sTag} 必须提供 {from, to} 或 {at: [...]}`);
+                }
+                if (hasEdge) {
+                  if (!validIds.has(step.from)) errors.push(`${sTag}.from 非法硬件 ID: "${step.from}"`);
+                  if (!validIds.has(step.to)) errors.push(`${sTag}.to 非法硬件 ID: "${step.to}"`);
+                }
+                if (hasAt) {
+                  if (!Array.isArray(step.at) || step.at.length === 0) {
+                    errors.push(`${sTag}.at 必须是非空硬件 ID 数组`);
+                  } else {
+                    step.at.forEach((id, ai) => {
+                      if (!validIds.has(id)) errors.push(`${sTag}.at[${ai}] 非法硬件 ID: "${id}"`);
+                    });
+                  }
+                }
+              });
+            });
           }
         });
       }
@@ -1203,6 +1357,193 @@
       });
     }
 
+    let activeFlow = null; // { layer, flowIdx, stepIdx }
+
+    function stopFlow() {
+      activeFlow = null;
+      const fg = document.getElementById("layer-flow");
+      if (fg) fg.innerHTML = "";
+      const og = document.getElementById("layer-overlays");
+      if (og) og.style.opacity = "1";
+      const player = document.getElementById("flow-player");
+      if (player) player.style.display = "none";
+      const selectedLayer = LAYERS.find((l) => l.id === selectedLayerId);
+      renderFlowsPanel(selectedLayer || null);
+    }
+
+    function renderActiveFlow() {
+      const fg = document.getElementById("layer-flow");
+      const og = document.getElementById("layer-overlays");
+      const player = document.getElementById("flow-player");
+      if (!fg || !og || !player) return;
+
+      fg.innerHTML = "";
+      if (!activeFlow) {
+        og.style.opacity = "1";
+        player.style.display = "none";
+        return;
+      }
+
+      const flow = activeFlow.layer.flows[activeFlow.flowIdx];
+      const steps = flow.steps || [];
+      const curIdx = activeFlow.stepIdx;
+      const curStep = steps[curIdx];
+      if (!curStep) { stopFlow(); return; }
+
+      // 播放时淡化静态叠加箭头，突出当前流程
+      og.style.opacity = "0.16";
+
+      const pastGroup = svgEl("g", { opacity: "0.42" });
+      const activeArrowGroup = svgEl("g");
+      const activeLabelGroup = svgEl("g");
+      fg.append(pastGroup, activeArrowGroup, activeLabelGroup);
+      const placedPills = [];
+
+      // 已走过的步骤保留为淡色轨迹
+      for (let i = 0; i < curIdx; i++) {
+        const st = steps[i];
+        if (st.from && st.to && NODES[st.from] && NODES[st.to]) {
+          const route = computeArrowRoute(st.from, st.to, "");
+          pastGroup.appendChild(svgEl("path", {
+            d: route.d,
+            fill: "none",
+            stroke: "#64748b",
+            "stroke-width": 2,
+            "stroke-dasharray": "5 4",
+            "marker-end": "url(#flow-arrow-past)"
+          }));
+        } else if (Array.isArray(st.at)) {
+          st.at.forEach((id) => {
+            const n = NODES[id];
+            if (!n) return;
+            pastGroup.appendChild(svgEl("rect", {
+              x: n.x - 3, y: n.y - 3, width: n.w + 6, height: n.h + 6, rx: 9,
+              fill: "rgba(100, 116, 139, 0.08)",
+              stroke: "#64748b",
+              "stroke-width": 1.8,
+              "stroke-dasharray": "4 3",
+              "pointer-events": "none"
+            }));
+          });
+        }
+      }
+
+      // 当前步骤高亮显示
+      if (curStep.from && curStep.to && NODES[curStep.from] && NODES[curStep.to]) {
+        const nf = NODES[curStep.from], nt = NODES[curStep.to];
+        [nf, nt].forEach((n) => {
+          activeArrowGroup.appendChild(svgEl("rect", {
+            x: n.x - 4, y: n.y - 4, width: n.w + 8, height: n.h + 8, rx: 10,
+            class: "flow-active-ring"
+          }));
+        });
+        const route = computeArrowRoute(curStep.from, curStep.to, curStep.label || "");
+        activeArrowGroup.appendChild(svgEl("path", {
+          d: route.d,
+          fill: "none",
+          stroke: "#ea580c",
+          "stroke-width": 3.6,
+          "marker-end": "url(#flow-arrow-active)"
+        }));
+        if (curStep.label) {
+          drawLabelPill(activeLabelGroup, route.labelX, route.labelY, curStep.label, "#c2410c", 12, placedPills);
+        }
+      } else if (Array.isArray(curStep.at)) {
+        const validAt = curStep.at.map((id) => NODES[id]).filter(Boolean);
+        validAt.forEach((n) => {
+          activeArrowGroup.appendChild(svgEl("rect", {
+            x: n.x - 4, y: n.y - 4, width: n.w + 8, height: n.h + 8, rx: 10,
+            class: "anchor-pulse-rect"
+          }));
+        });
+        if (curStep.label && validAt.length > 0) {
+          const first = validAt[0];
+          drawLabelPill(activeLabelGroup, first.x + first.w / 2, first.y - 16, curStep.label, "#c2410c", 12, placedPills);
+        }
+      }
+
+      // 更新右侧栏播放器内容
+      player.style.display = "flex";
+      document.getElementById("flow-step-label").textContent = curStep.label || `步骤 ${curIdx + 1}`;
+      document.getElementById("flow-step-counter").textContent = `${curIdx + 1} / ${steps.length}`;
+      document.getElementById("flow-step-text").textContent = curStep.text || "";
+      document.getElementById("btn-flow-prev").disabled = curIdx <= 0;
+      document.getElementById("btn-flow-next").disabled = curIdx >= steps.length - 1;
+    }
+
+    function startFlow(layer, flowIdx) {
+      if (!layer || !Array.isArray(layer.flows) || !layer.flows[flowIdx]) return;
+      activeFlow = { layer, flowIdx, stepIdx: 0 };
+      renderFlowsPanel(layer);
+      renderActiveFlow();
+    }
+
+    function renderFlowsPanel(layer) {
+      const box = document.getElementById("flows-box");
+      const list = document.getElementById("flows-list");
+      const player = document.getElementById("flow-player");
+      if (!box || !list || !player) return;
+
+      const flows = (layer && Array.isArray(layer.flows)) ? layer.flows : [];
+      list.innerHTML = "";
+      if (flows.length === 0) {
+        box.style.display = "none";
+        player.style.display = "none";
+        return;
+      }
+
+      box.style.display = "flex";
+      flows.forEach((flow, idx) => {
+        const isPlaying = Boolean(activeFlow && activeFlow.layer.id === layer.id && activeFlow.flowIdx === idx);
+        const row = document.createElement("div");
+        row.className = "flow-row" + (isPlaying ? " playing" : "");
+        const nameEl = document.createElement("span");
+        nameEl.className = "flow-name";
+        nameEl.textContent = `${flow.name || `流程 ${idx + 1}`}（${(flow.steps || []).length} 步）`;
+        const btn = document.createElement("button");
+        btn.className = "flow-btn" + (isPlaying ? " primary" : "");
+        btn.textContent = isPlaying ? "■ 停止" : "▶ 播放";
+        btn.addEventListener("click", () => {
+          if (isPlaying) stopFlow(); else startFlow(layer, idx);
+        });
+        row.append(nameEl, btn);
+        list.appendChild(row);
+      });
+    }
+
+    document.getElementById("btn-flow-prev").addEventListener("click", () => {
+      if (!activeFlow || activeFlow.stepIdx <= 0) return;
+      activeFlow.stepIdx -= 1;
+      renderActiveFlow();
+    });
+    document.getElementById("btn-flow-next").addEventListener("click", () => {
+      if (!activeFlow) return;
+      const steps = activeFlow.layer.flows[activeFlow.flowIdx].steps || [];
+      if (activeFlow.stepIdx >= steps.length - 1) return;
+      activeFlow.stepIdx += 1;
+      renderActiveFlow();
+    });
+    document.getElementById("btn-flow-restart").addEventListener("click", () => {
+      if (!activeFlow) return;
+      activeFlow.stepIdx = 0;
+      renderActiveFlow();
+    });
+    document.getElementById("btn-flow-stop").addEventListener("click", stopFlow);
+
+    document.addEventListener("keydown", (e) => {
+      if (!activeFlow) return;
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        if (activeFlow.stepIdx > 0) { activeFlow.stepIdx -= 1; renderActiveFlow(); }
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        const steps = activeFlow.layer.flows[activeFlow.flowIdx].steps || [];
+        if (activeFlow.stepIdx < steps.length - 1) { activeFlow.stepIdx += 1; renderActiveFlow(); }
+      } else if (e.key === "Escape") {
+        stopFlow();
+      }
+    });
+
     function renderSidebar() {
       const list = document.getElementById("layer-list");
       list.innerHTML = "";
@@ -1230,8 +1571,10 @@
         row.append(cb, dot, txt);
         row.addEventListener("click", () => {
           selectedLayerId = layer.id;
+          stopFlow();
           document.getElementById("explain-title").textContent = `${layer.id} ${layer.title}`;
           renderExplainAndTerms(layer.explain, layer.terms);
+          renderFlowsPanel(layer);
           renderSideDiagram(layer.side);
           renderSidebar();
         });

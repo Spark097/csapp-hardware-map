@@ -31,6 +31,15 @@
   notes: { "cache.l1d": "约 4 周期" },           // 可选，硬件 ID -> 元件上方短注释
   explain: "200 字以内的说明",                    // 可选，右侧栏文字讲解（命中 terms 时支持悬停提示）
   terms: { "周期": "CPU 时钟的一拍……" },          // 可选，右侧栏可折叠术语表，key 也会在 explain 中触发悬停提示
+  flows: [                                      // 可选，凡是有先后顺序的过程都写进 flows，支持单步播放与键盘 ← →
+    {
+      name: "定时器中断 → 进程切换",
+      steps: [
+        { from: "io.timer", to: "irq.ctrl", label: "① 发中断", text: "倒计时到 0" },
+        { at: ["cpu.cu"], label: "② 判断时间片", text: "没用完返回原进程，用完了切换" }
+      ]
+    }
+  ],
   side: null                                    // 可选，null 或抽象副图对象
 }
 ```
@@ -72,4 +81,5 @@
 1. 不修改 `index.html`。
 2. 仅将新图层对象追加到 `layers.js` 的 `LAYERS` 数组末尾。
 3. 运行 `node scripts/validate.js` 确认零错误。
-4. 查看 `git diff layers.js` 并按 `<id>: <title>` 格式提交 commit。
+4. 凡是有先后顺序的过程，都写进 `flows`，不要只用文字描述。
+5. 查看 `git diff layers.js` 并按 `<id>: <title>` 格式提交 commit。

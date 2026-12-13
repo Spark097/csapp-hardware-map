@@ -9,6 +9,7 @@
 //   notes: { "cache.l1i": "约 4 周期" },
 //   explain: "200 字以内的说明",
 //   terms: { "术语": "一两句解释" }, // 可选，右侧栏可折叠术语表 + 说明文字悬停提示
+//   flows: [{ name: "流程名", steps: [{ from: "io.timer", to: "irq.ctrl", label: "①", text: "说明" }, { at: ["cpu.cu"], label: "②", text: "说明" }] }], // 可选，有先后顺序的过程一律写进 flows
 //   side: null // 或 { nodes: ["节点A", "节点B"], edges: [["节点A", "节点B", "关系"]], anchors: { "节点A": ["mem.dram"] } }（anchors 的值一律为数组）
 // }
 // =========================================================================
@@ -116,6 +117,20 @@ const LAYERS = [
       "系统调用": "程序主动触发的陷阱，是用户态请内核办事的受控入口。",
       "上下文": "进程恢复运行所需的全部状态：PC、寄存器、页表指针、打开的文件等。"
     },
+    flows: [{
+      name: "定时器中断 → 进程切换",
+      steps: [
+        { from: "cpu.cu",   to: "io.timer", label: "① 设定间隔",   text: "开机时内核设置定时器：每 4ms 响一次" },
+        { from: "io.timer", to: "irq.ctrl", label: "② 发中断",     text: "倒计时到 0" },
+        { from: "irq.ctrl", to: "cpu.cu",   label: "③ 通知 CPU",   text: "中断编号是 32" },
+        { from: "cpu.cu",   to: "mem.dram", label: "④ 查 IDT[32]", text: "IDTR 寄存器给出表的起始地址，加上编号找到处理程序" },
+        { from: "mem.dram", to: "cpu.pc",   label: "⑤ 跳转",       text: "PC = 时钟处理程序的地址，切到内核态" },
+        { at: ["cpu.cu"],                   label: "⑥ 判断时间片", text: "没用完：直接返回原进程；用完了：继续下一步" },
+        { from: "cpu.reg",  to: "mem.dram", label: "⑦ 保存 A",     text: "A 的 PC 和寄存器存进 A 的结构体" },
+        { from: "mem.dram", to: "cpu.reg",  label: "⑧ 装入 B",     text: "取出 B 的上下文，返回用户态" },
+        { from: "cpu.cu",   to: "io.timer", label: "⑨ 重新倒计时", text: "回到第 ② 步，循环往复" }
+      ]
+    }],
     side: {
       nodes: ["进程 A（用户态）", "内核（内核态）", "调度器", "进程 B（用户态）"],
       edges: [

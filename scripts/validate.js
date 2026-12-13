@@ -123,6 +123,58 @@ if (!Array.isArray(layers)) {
       }
     }
 
+    if (layer.flows !== undefined) {
+      if (!Array.isArray(layer.flows)) {
+        errors.push(`${tag} -> flows 必须是数组`);
+      } else {
+        layer.flows.forEach((flow, fi) => {
+          const fTag = `${tag} -> flows[${fi}]`;
+          if (!flow || typeof flow !== "object" || Array.isArray(flow)) {
+            errors.push(`${fTag} 必须是对象`);
+            return;
+          }
+          if (typeof flow.name !== "string" || !flow.name.trim()) {
+            errors.push(`${fTag} 缺少有效的字符串字段 name`);
+          }
+          if (!Array.isArray(flow.steps) || flow.steps.length === 0) {
+            errors.push(`${fTag}.steps 必须是非空数组`);
+            return;
+          }
+          flow.steps.forEach((step, si) => {
+            const sTag = `${fTag}.steps[${si}]`;
+            if (!step || typeof step !== "object" || Array.isArray(step)) {
+              errors.push(`${sTag} 必须是对象`);
+              return;
+            }
+            const hasEdge = step.from !== undefined || step.to !== undefined;
+            const hasAt = step.at !== undefined;
+            if (!hasEdge && !hasAt) {
+              errors.push(`${sTag} 必须提供 {from, to} 或 {at: [...]}`);
+            }
+            if (hasEdge) {
+              if (!VALID_HARDWARE_IDS.has(step.from)) {
+                errors.push(`${sTag}.from 非法硬件 ID: "${step.from}"`);
+              }
+              if (!VALID_HARDWARE_IDS.has(step.to)) {
+                errors.push(`${sTag}.to 非法硬件 ID: "${step.to}"`);
+              }
+            }
+            if (hasAt) {
+              if (!Array.isArray(step.at) || step.at.length === 0) {
+                errors.push(`${sTag}.at 必须是非空硬件 ID 数组`);
+              } else {
+                step.at.forEach((id, ai) => {
+                  if (!VALID_HARDWARE_IDS.has(id)) {
+                    errors.push(`${sTag}.at[${ai}] 非法硬件 ID: "${id}"`);
+                  }
+                });
+              }
+            }
+          });
+        });
+      }
+    }
+
     if (layer.side !== undefined && layer.side !== null) {
       if (typeof layer.side !== "object" || Array.isArray(layer.side)) {
         errors.push(`${tag} -> side 必须是 null 或对象`);
