@@ -195,5 +195,56 @@ const LAYERS = [
         "僵尸 101":             { name: "只剩一条记录", ids: ["mem.dram"] }
       }
     }
+  },
+  {
+    id: "L05c",
+    title: "信号",
+    highlight: ["io.periph", "irq.ctrl", "cpu.cu", "cpu.pc", "mem.dram"],
+    arrows: [
+      ["io.periph", "irq.ctrl", "Ctrl+C：键盘中断"],
+      ["irq.ctrl",  "cpu.cu",   "进内核：终端驱动"],
+      ["cpu.cu",    "mem.dram", "置 SIGINT 的待处理位"],
+      ["mem.dram",  "cpu.pc",   "返回用户态前检查 → 跳到处理函数"]
+    ],
+    notes: {
+      "mem.dram":  "每个进程的结构体里：待处理位图、屏蔽位图、各信号的处理方式",
+      "cpu.pc":    "有信号待处理时，PC 被改成处理函数的地址",
+      "io.periph": "Ctrl+C 从这里开始"
+    },
+    explain: "信号是内核通知进程的渠道。发送信号，就是在目标进程的结构体里把对应编号的待处理位置 1；进程每次即将从内核返回用户态时，内核检查这些位，有待处理的信号就先执行默认动作、忽略，或者跳到自定义处理函数。SIGKILL 和 SIGSTOP 无法拦截。SIGTERM 可以拦截，JVM 收到后会执行 shutdown hook。同种信号不排队。",
+    lab: { task: "Ctrl+C / kill -TERM / kill -KILL，分别看 shutdown hook 是否执行", result: null },
+    terms: {
+      "信号": "内核发给进程的一个编号通知。发送 = 把待处理位置 1；接收 = 返回用户态前检查这些位。",
+      "SIGTERM 与 SIGKILL": "TERM 可以拦截，用于优雅退出（会执行 shutdown hook）；KILL 由内核直接终止进程，进程的任何代码都不会运行。",
+      "不排队": "待处理状态只是一个位，同种信号来多次也只处理一次。所以 SIGCHLD 的处理函数要循环调用 waitpid。"
+    },
+    flows: [{
+      name: "按下 Ctrl+C → Java 程序优雅退出",
+      lanes: ["键盘 / 终端", "内核", "Java 进程"],
+      steps: [
+        { lane: 0, cross: 1, from: "io.periph", to: "irq.ctrl", label: "① 按下 Ctrl+C", text: "键盘产生中断" },
+        { lane: 1,           from: "irq.ctrl",  to: "cpu.cu",   label: "② 进入内核",    text: "终端驱动认出 Ctrl+C，确定当前的前台进程" },
+        { lane: 1,           from: "cpu.cu",    to: "mem.dram", label: "③ 发送信号",    text: "在 Java 进程的结构体里把 SIGINT 的待处理位置 1" },
+        { lane: 1,           at: ["cpu.cu"],                    label: "④ 检查时机",    text: "Java 进程即将返回用户态时（中断返回、系统调用返回、被调度上 CPU），内核检查待处理位" },
+        { lane: 1, cross: 2, from: "mem.dram",  to: "cpu.pc",   label: "⑤ 改写 PC",     text: "PC 改成 JVM 的信号处理函数的地址" },
+        { lane: 2,           at: ["cpu.cu"],                    label: "⑥ 执行 hook",   text: "JVM 执行 shutdown hook：关闭连接池、刷新日志" },
+        { lane: 2, cross: 1, at: ["mem.dram"],                  label: "⑦ exit",        text: "进程退出，成为僵尸，等待父进程（shell）用 waitpid 收尸" }
+      ]
+    }],
+    side: {
+      nodes: ["内核（来自硬件异常）", "其他进程（kill 系统调用）", "待处理位图", "返回用户态前检查", "默认动作", "忽略", "自定义处理函数"],
+      edges: [
+        ["内核（来自硬件异常）", "待处理位图", "置 1"],
+        ["其他进程（kill 系统调用）", "待处理位图", "置 1"],
+        ["待处理位图", "返回用户态前检查", "等待时机"],
+        ["返回用户态前检查", "默认动作", ""],
+        ["返回用户态前检查", "忽略", "KILL、STOP 不行"],
+        ["返回用户态前检查", "自定义处理函数", "KILL、STOP 不行"]
+      ],
+      anchors: {
+        "待处理位图":     { name: "进程结构体", ids: ["mem.dram"] },
+        "自定义处理函数": { name: "PC 被改写", ids: ["cpu.pc"] }
+      }
+    }
   }
 ];
