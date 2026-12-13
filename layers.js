@@ -123,15 +123,15 @@ const LAYERS = [
     flows: [{
       name: "定时器中断 → 进程切换",
       steps: [
-        { from: "cpu.cu",   to: "io.timer", label: "① 设定间隔",   text: "开机时内核设置定时器：每 4ms 响一次" },
-        { from: "io.timer", to: "irq.ctrl", label: "② 发中断",     text: "倒计时到 0" },
-        { from: "irq.ctrl", to: "cpu.cu",   label: "③ 通知 CPU",   text: "中断编号是 32" },
-        { from: "cpu.cu",   to: "mem.dram", label: "④ 查 IDT[32]", text: "IDTR 寄存器给出表的起始地址，加上编号找到处理程序" },
-        { from: "mem.dram", to: "cpu.pc",   label: "⑤ 跳转",       text: "PC = 时钟处理程序的地址，切到内核态" },
-        { at: ["cpu.cu"],                   label: "⑥ 判断时间片", text: "内核记账：当前进程连续跑了多久？没超过额度 → 直接返回；超过额度且有别的进程在等 → 继续下一步，切换；没人等 → 照样返回" },
-        { from: "cpu.reg",  to: "mem.dram", label: "⑦ 保存 A",     text: "A 的 PC 和寄存器存进 A 的结构体" },
-        { from: "mem.dram", to: "cpu.reg",  label: "⑧ 装入 B",     text: "取出 B 的上下文，返回用户态" },
-        { from: "cpu.cu",   to: "io.timer", label: "⑨ 重新倒计时", text: "回到第 ② 步，循环往复" }
+        { from: "cpu.cu",   to: "io.timer", label: "① 设定间隔",      text: "开机时内核设置定时器：每 4ms 响一次" },
+        { from: "io.timer", to: "irq.ctrl", label: "② 发中断",        text: "倒计时到 0。此刻 CPU 上正在运行的进程记为 A（被打断的一方）" },
+        { from: "irq.ctrl", to: "cpu.cu",   label: "③ 通知 CPU",      text: "中断编号是 32" },
+        { from: "cpu.cu",   to: "mem.dram", label: "④ 查 IDT[32]",    text: "IDTR 寄存器给出表的起始地址，加上编号找到处理程序" },
+        { from: "mem.dram", to: "cpu.pc",   label: "⑤ 跳转",          text: "PC = 时钟处理程序的地址，切到内核态" },
+        { at: ["cpu.cu"],                   label: "⑥ 判断时间片",    text: "内核记账：当前进程连续跑了多久？没超过额度 → 直接返回；超过额度且有别的进程在等 → 继续下一步，切换；没人等 → 照样返回" },
+        { from: "cpu.reg",  to: "mem.dram", label: "⑦ 保存 A 的上下文", text: "把 CPU 里属于 A 的 PC、通用寄存器、栈指针、标志寄存器复制到 A 的结构体（task_struct），因为马上就要被 B 的值覆盖" },
+        { from: "mem.dram", to: "cpu.reg",  label: "⑧ 装入 B 的上下文", text: "B 是调度器选中的下一个进程。从 B 的结构体里取出它上次被打断时保存的值，装进寄存器，返回用户态，B 接着上次停下的地方运行" },
+        { from: "cpu.cu",   to: "io.timer", label: "⑨ 重新倒计时",    text: "回到第 ② 步，循环往复" }
       ]
     }],
     side: {
