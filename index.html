@@ -217,6 +217,76 @@
     .zone-title { font-size: 12px; font-weight: 600; fill: #6b655c; }
     .wire { stroke: #b5afa3; stroke-width: 1.8; fill: none; }
     .note-badge { font-size: 11px; font-weight: 700; }
+    #terms-box {
+      display: none;
+      border: 1px solid #ddd6c8;
+      border-radius: 6px;
+      background: #fbf9f5;
+      font-size: 12px;
+    }
+    #terms-box summary {
+      padding: 8px 10px;
+      font-weight: 600;
+      color: #47433c;
+      cursor: pointer;
+      user-select: none;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    #terms-box summary::-webkit-details-marker { display: none; }
+    #terms-box summary::after {
+      content: "▸";
+      color: #787166;
+      transition: transform 0.15s;
+    }
+    #terms-box[open] summary::after { transform: rotate(90deg); }
+    #terms-list {
+      border-top: 1px solid #e6e0d4;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .term-entry-name {
+      font-weight: 700;
+      color: #0369a1;
+      margin-bottom: 2px;
+    }
+    .term-entry-desc {
+      color: #47433c;
+      line-height: 1.55;
+    }
+    .term-ref {
+      color: #0369a1;
+      border-bottom: 1.5px dashed #0284c7;
+      cursor: help;
+      padding: 0 1px;
+      border-radius: 2px;
+      transition: background 0.12s;
+    }
+    .term-ref:hover { background: #e0f2fe; }
+    #term-tooltip {
+      position: fixed;
+      display: none;
+      max-width: 280px;
+      background: #fffbeb;
+      color: #1f2328;
+      border: 1.5px solid #d97706;
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 12px;
+      line-height: 1.55;
+      box-shadow: 0 6px 18px rgba(31, 35, 40, 0.14);
+      z-index: 999;
+      pointer-events: none;
+    }
+    #term-tooltip .tt-title {
+      font-weight: 700;
+      color: #92400e;
+      margin-bottom: 3px;
+    }
   </style>
 </head>
 <body>
@@ -249,9 +319,14 @@
       <div id="explain-body">
         点击左侧任意硬件元件可查看其 ID 与所属分组；点击顶部「放大 CPU」可切换至 CPU 内部局部视图。确认冻结后，后续每课仅在 LAYERS 末尾追加新图层。
       </div>
+      <details id="terms-box">
+        <summary id="terms-summary">术语表</summary>
+        <div id="terms-list"></div>
+      </details>
       <div id="side-diagram"></div>
     </div>
   </div>
+  <div id="term-tooltip" role="tooltip"></div>
 
   <script src="layers.js"></script>
   <script>
@@ -1026,6 +1101,108 @@
       box.appendChild(svg);
     }
 
+    const termTooltip = document.getElementById("term-tooltip");
+
+    function showTermTooltip(targetEl, termName, desc) {
+      if (!termTooltip) return;
+      termTooltip.innerHTML = "";
+      const title = document.createElement("div");
+      title.className = "tt-title";
+      title.textContent = termName;
+      const body = document.createElement("div");
+      body.textContent = desc;
+      termTooltip.append(title, body);
+      termTooltip.style.display = "block";
+
+      const rect = targetEl.getBoundingClientRect();
+      const ttW = termTooltip.offsetWidth || 260;
+      const ttH = termTooltip.offsetHeight || 72;
+      let left = rect.left;
+      if (left + ttW > window.innerWidth - 12) left = window.innerWidth - ttW - 12;
+      left = Math.max(12, left);
+      let top = rect.top - ttH - 8;
+      if (top < 12) top = rect.bottom + 8;
+      termTooltip.style.left = `${left}px`;
+      termTooltip.style.top = `${top}px`;
+    }
+
+    function hideTermTooltip() {
+      if (termTooltip) termTooltip.style.display = "none";
+    }
+
+    function renderExplainAndTerms(explain, terms) {
+      const bodyEl = document.getElementById("explain-body");
+      const box = document.getElementById("terms-box");
+      const summary = document.getElementById("terms-summary");
+      const list = document.getElementById("terms-list");
+      hideTermTooltip();
+
+      const validTerms = (terms && typeof terms === "object" && !Array.isArray(terms))
+        ? Object.entries(terms).filter(([k, v]) => typeof k === "string" && k.trim() && typeof v === "string")
+        : [];
+
+      // 1. 渲染说明正文，并为文中出现的术语加上悬停解释
+      bodyEl.innerHTML = "";
+      const text = explain || "";
+      if (validTerms.length === 0 || !text) {
+        bodyEl.textContent = text;
+      } else {
+        const aliasMap = new Map();
+        validTerms.forEach(([k, v]) => {
+          aliasMap.set(k, { termName: k, desc: v });
+          const base = k.split(/\s+/)[0];
+          if (base && base !== k && base.length >= 2 && !aliasMap.has(base)) {
+            aliasMap.set(base, { termName: k, desc: v });
+          }
+        });
+        const keys = Array.from(aliasMap.keys()).sort((a, b) => b.length - a.length);
+        const escaped = keys.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+        const regex = new RegExp(`(${escaped.join("|")})`, "g");
+
+        let lastIdx = 0;
+        for (const m of text.matchAll(regex)) {
+          if (m.index > lastIdx) {
+            bodyEl.appendChild(document.createTextNode(text.slice(lastIdx, m.index)));
+          }
+          const matched = m[0];
+          const info = aliasMap.get(matched);
+          const span = document.createElement("span");
+          span.className = "term-ref";
+          span.textContent = matched;
+          span.dataset.term = info.termName;
+          span.addEventListener("mouseenter", () => showTermTooltip(span, info.termName, info.desc));
+          span.addEventListener("mouseleave", hideTermTooltip);
+          bodyEl.appendChild(span);
+          lastIdx = m.index + matched.length;
+        }
+        if (lastIdx < text.length) {
+          bodyEl.appendChild(document.createTextNode(text.slice(lastIdx)));
+        }
+      }
+
+      // 2. 渲染可折叠术语表
+      list.innerHTML = "";
+      if (validTerms.length === 0) {
+        box.style.display = "none";
+        box.open = false;
+        return;
+      }
+      box.style.display = "block";
+      box.open = false;
+      summary.textContent = `术语表（${validTerms.length}）`;
+      validTerms.forEach(([k, v]) => {
+        const item = document.createElement("div");
+        const nameEl = document.createElement("div");
+        nameEl.className = "term-entry-name";
+        nameEl.textContent = k;
+        const descEl = document.createElement("div");
+        descEl.className = "term-entry-desc";
+        descEl.textContent = v;
+        item.append(nameEl, descEl);
+        list.appendChild(item);
+      });
+    }
+
     function renderSidebar() {
       const list = document.getElementById("layer-list");
       list.innerHTML = "";
@@ -1054,7 +1231,7 @@
         row.addEventListener("click", () => {
           selectedLayerId = layer.id;
           document.getElementById("explain-title").textContent = `${layer.id} ${layer.title}`;
-          document.getElementById("explain-body").textContent = layer.explain || "";
+          renderExplainAndTerms(layer.explain, layer.terms);
           renderSideDiagram(layer.side);
           renderSidebar();
         });

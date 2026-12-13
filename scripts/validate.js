@@ -111,6 +111,18 @@ if (!Array.isArray(layers)) {
       }
     }
 
+    if (layer.terms !== undefined) {
+      if (!layer.terms || typeof layer.terms !== "object" || Array.isArray(layer.terms)) {
+        errors.push(`${tag} -> terms 必须是键值对象（{ 术语: "解释" }）`);
+      } else {
+        for (const [term, desc] of Object.entries(layer.terms)) {
+          if (!term.trim() || typeof desc !== "string" || !desc.trim()) {
+            errors.push(`${tag} -> terms["${term}"] 的术语名和解释都必须是非空字符串`);
+          }
+        }
+      }
+    }
+
     if (layer.side !== undefined && layer.side !== null) {
       if (typeof layer.side !== "object" || Array.isArray(layer.side)) {
         errors.push(`${tag} -> side 必须是 null 或对象`);

@@ -29,7 +29,8 @@
   highlight: ["cache.l1d", "cache.l2"],         // 可选，高亮的硬件 ID 列表
   arrows: [["cpu.reg", "cache.l1d", "读命中"]],  // 可选，[起点ID, 终点ID, 可选标签]
   notes: { "cache.l1d": "约 4 周期" },           // 可选，硬件 ID -> 元件上方短注释
-  explain: "200 字以内的说明",                    // 可选，右侧栏文字讲解
+  explain: "200 字以内的说明",                    // 可选，右侧栏文字讲解（命中 terms 时支持悬停提示）
+  terms: { "周期": "CPU 时钟的一拍……" },          // 可选，右侧栏可折叠术语表，key 也会在 explain 中触发悬停提示
   side: null                                    // 可选，null 或抽象副图对象
 }
 ```
