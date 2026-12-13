@@ -9,8 +9,8 @@
 //   notes: { "cache.l1i": "约 4 周期" },
 //   explain: "200 字以内的说明",
 //   terms: { "术语": "一两句解释" }, // 可选，右侧栏可折叠术语表 + 说明文字悬停提示
-//   flows: [{ name: "流程名", steps: [{ from: "io.timer", to: "irq.ctrl", label: "①", text: "说明" }, { at: ["cpu.cu"], label: "②", text: "说明" }] }], // 可选，有先后顺序的过程一律写进 flows
-//   side: null // 或 { nodes: ["节点A", "节点B"], edges: [["节点A", "节点B", "关系"]], anchors: { "节点A": ["mem.dram"] } }（anchors 的值一律为数组）
+//   flows: [{ name: "流程名", steps: [{ from: "io.timer", to: "irq.ctrl", label: "①", text: "说明", side: "副图节点名" }] }], // 可选，有先后顺序的过程写进 flows；能对应到副图节点就填 side
+//   side: null // 或 { nodes: ["节点A", "节点B"], edges: [["节点A", "节点B", "关系"]], anchors: { "节点A": { name: "组名", ids: ["mem.dram"] } } }（兼容纯 ID 数组）
 // }
 // =========================================================================
 const LAYERS = [
@@ -170,15 +170,15 @@ const LAYERS = [
     flows: [{
       name: "shell 执行 ls -l",
       steps: [
-        { at: ["cpu.pc", "cpu.cu"],       label: "① fork",        text: "shell 调用 fork，通过陷阱进入内核" },
-        { from: "cpu.reg", to: "mem.dram", label: "② 复制上下文", text: "复制寄存器、文件表；地址空间共享，写时才复制" },
-        { at: ["cpu.reg"],                label: "③ 返回两次",    text: "同一个 PC；rax：父进程 = 子 PID，子进程 = 0" },
-        { at: ["cpu.pc"],                 label: "④ 子进程分支",  text: "子进程判断 pid==0 → 调用 execve(\"/bin/ls\")" },
-        { from: "io.ssd", to: "mem.dram", label: "⑤ exec 重建",   text: "丢掉旧地址空间，按程序文件建新的；代码按需调入" },
-        { from: "mem.dram", to: "cpu.pc", label: "⑥ 跳到入口",    text: "PC = ls 的入口地址，PID 不变" },
-        { at: ["cpu.cu"],                 label: "⑦ 父进程等待",  text: "父进程调用 waitpid 后阻塞，主动让出 CPU" },
-        { at: ["mem.dram"],               label: "⑧ exit → 僵尸", text: "ls 结束，内存释放，只留下 PID + 退出码" },
-        { from: "mem.dram", to: "cpu.reg", label: "⑨ 收尸",       text: "父进程被唤醒，waitpid 取走退出码，记录删除" }
+        { at: ["cpu.pc", "cpu.cu"],       label: "① fork",        text: "shell 调用 fork，通过陷阱进入内核",                side: "shell（PID 100）" },
+        { from: "cpu.reg", to: "mem.dram", label: "② 复制上下文", text: "复制寄存器、文件表；地址空间共享，写时才复制",    side: "shell（PID 100）" },
+        { at: ["cpu.reg"],                label: "③ 返回两次",    text: "同一个 PC；rax：父进程 = 子 PID，子进程 = 0",    side: "子进程 101：shell 代码" },
+        { at: ["cpu.pc"],                 label: "④ 子进程分支",  text: "子进程判断 pid==0 → 调用 execve(\"/bin/ls\")",    side: "子进程 101：shell 代码" },
+        { from: "io.ssd", to: "mem.dram", label: "⑤ exec 重建",   text: "丢掉旧地址空间，按程序文件建新的；代码按需调入", side: "子进程 101：ls 代码" },
+        { from: "mem.dram", to: "cpu.pc", label: "⑥ 跳到入口",    text: "PC = ls 的入口地址，PID 不变",                   side: "子进程 101：ls 代码" },
+        { at: ["cpu.cu"],                 label: "⑦ 父进程等待",  text: "父进程调用 waitpid 后阻塞，主动让出 CPU",        side: "子进程 101：ls 代码" },
+        { at: ["mem.dram"],               label: "⑧ exit → 僵尸", text: "ls 结束，内存释放，只留下 PID + 退出码",         side: "僵尸 101" },
+        { from: "mem.dram", to: "cpu.reg", label: "⑨ 收尸",       text: "父进程被唤醒，waitpid 取走退出码，记录删除",     side: "消失" }
       ]
     }],
     side: {
@@ -190,9 +190,9 @@ const LAYERS = [
         ["僵尸 101", "消失", "父进程 waitpid"]
       ],
       anchors: {
-        "子进程 101：shell 代码": ["cpu.reg", "cpu.pc"],
-        "子进程 101：ls 代码": ["io.ssd", "mem.dram", "cpu.mmu"],
-        "僵尸 101": ["mem.dram"]
+        "子进程 101：shell 代码": { name: "复制来的上下文", ids: ["cpu.reg", "cpu.pc"] },
+        "子进程 101：ls 代码":   { name: "程序文件 → 内存", ids: ["io.ssd", "mem.dram", "cpu.mmu"] },
+        "僵尸 101":             { name: "只剩一条记录", ids: ["mem.dram"] }
       }
     }
   }

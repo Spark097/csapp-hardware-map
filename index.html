@@ -192,6 +192,21 @@
       stroke: #8c857b;
       stroke-width: 1.6;
       fill: none;
+      transition: stroke 0.15s, stroke-width 0.15s;
+    }
+    .side-edge.flow-traversed {
+      stroke: #ea580c;
+      stroke-width: 3.2;
+    }
+    .side-node.flow-current rect {
+      fill: #fff7ed;
+      stroke: #ea580c;
+      stroke-width: 2.6;
+      filter: drop-shadow(0 0 6px rgba(234, 88, 12, 0.35));
+    }
+    .side-node.flow-visited rect {
+      stroke: #fdba74;
+      stroke-width: 1.8;
     }
     .side-edge-label {
       fill: #57534a;
@@ -533,12 +548,15 @@
           }
 
           if (layer.side && layer.side.anchors && typeof layer.side.anchors === "object") {
-            for (const [nodeName, hwIds] of Object.entries(layer.side.anchors)) {
-              if (!Array.isArray(hwIds) || hwIds.length === 0) {
-                errors.push(`${tag} -> side.anchors["${nodeName}"] 必须是非空硬件 ID 数组`);
+            for (const [nodeName, rawAnchor] of Object.entries(layer.side.anchors)) {
+              const ids = Array.isArray(rawAnchor)
+                ? rawAnchor
+                : (rawAnchor && typeof rawAnchor === "object" && Array.isArray(rawAnchor.ids) ? rawAnchor.ids : null);
+              if (!ids || ids.length === 0) {
+                errors.push(`${tag} -> side.anchors["${nodeName}"] 必须是非空硬件 ID 数组或 { name, ids: [...] }`);
                 continue;
               }
-              hwIds.forEach((hwId, i) => {
+              ids.forEach((hwId, i) => {
                 if (!validIds.has(hwId)) {
                   errors.push(`${tag} -> side.anchors["${nodeName}"][${i}] 非法硬件 ID: "${hwId}"`);
                 }
@@ -547,6 +565,7 @@
           }
 
           if (Array.isArray(layer.flows)) {
+            const sideNodeSet = new Set(layer.side && Array.isArray(layer.side.nodes) ? layer.side.nodes : []);
             layer.flows.forEach((flow, fi) => {
               const fTag = `${tag} -> flows[${fi}]`;
               if (!flow || typeof flow !== "object" || !Array.isArray(flow.steps)) {
@@ -576,6 +595,9 @@
                       if (!validIds.has(id)) errors.push(`${sTag}.at[${ai}] 非法硬件 ID: "${id}"`);
                     });
                   }
+                }
+                if (step.side !== undefined && !sideNodeSet.has(step.side)) {
+                  errors.push(`${sTag}.side 节点 "${step.side}" 不在 side.nodes 中`);
                 }
               });
             });
@@ -973,43 +995,93 @@
       });
     }
 
-    const ANCHOR_GROUP_NAME = {
-      cpu: "CPU 核心",
-      cache: "缓存",
-      bus: "总线",
-      mem: "主存",
-      irq: "中断",
-      io: "I/O 设备"
-    };
-    const ANCHOR_GROUP_SHORT = {
-      cpu: "CPU",
-      cache: "缓存",
-      bus: "总线",
-      mem: "主存",
-      irq: "中断",
-      io: "I/O"
-    };
+    function parseAnchor(rawAnchor) {
+      if (Array.isArray(rawAnchor)) {
+        return {
+          name: "",
+          ids: rawAnchor.filter((id) => Boolean(NODES[id]))
+        };
+      }
+      if (rawAnchor && typeof rawAnchor === "object" && Array.isArray(rawAnchor.ids)) {
+        return {
+          name: typeof rawAnchor.name === "string" ? rawAnchor.name.trim() : "",
+          ids: rawAnchor.ids.filter((id) => Boolean(NODES[id]))
+        };
+      }
+      return { name: "", ids: [] };
+    }
 
-    function formatAnchorGroupLabel(hwIds) {
-      const validIds = hwIds.filter((id) => Boolean(NODES[id]));
-      const validNodes = validIds.map((id) => NODES[id]);
-      if (validNodes.length === 0) return "";
-      const hasAddrTrans = validIds.includes("cpu.mmu") || validIds.includes("cpu.tlb");
-      const hasMem = validNodes.some((n) => n.group === "mem");
-      const hasCache = validNodes.some((n) => n.group === "cache");
-      if (hasMem && hasCache && hasAddrTrans) {
-        return `存储层次 + 地址翻译 ×${validNodes.length}`;
-      }
-      const groups = [];
-      validNodes.forEach((n) => {
-        if (!groups.includes(n.group)) groups.push(n.group);
+    let currentSideData = null;
+
+    function updateSideFlowHighlight(targetNodeName) {
+      const box = document.getElementById("side-diagram");
+      if (!box) return;
+      const nodeEls = box.querySelectorAll(".side-node");
+      const edgeEls = box.querySelectorAll(".side-edge");
+
+      // 先清除之前的流程高亮
+      nodeEls.forEach((el) => el.classList.remove("flow-current", "flow-visited"));
+      edgeEls.forEach((el) => {
+        el.classList.remove("flow-traversed");
+        el.setAttribute("marker-end", "url(#side-arrow)");
       });
-      if (groups.length === 1) {
-        const name = ANCHOR_GROUP_NAME[groups[0]] || groups[0];
-        return `${name} ×${validNodes.length}`;
+
+      if (!targetNodeName || !currentSideData || !Array.isArray(currentSideData.nodes)) return;
+      if (!currentSideData.nodes.includes(targetNodeName)) return;
+
+      const edges = Array.isArray(currentSideData.edges) ? currentSideData.edges : [];
+      const inDeg = new Map();
+      const adj = new Map();
+      currentSideData.nodes.forEach((n) => { inDeg.set(n, 0); adj.set(n, []); });
+      edges.forEach(([u, v]) => {
+        if (adj.has(u) && inDeg.has(v)) {
+          adj.get(u).push(v);
+          inDeg.set(v, inDeg.get(v) + 1);
+        }
+      });
+
+      // 从起点（入度为 0 的节点或第一个节点）BFS 找到达当前副图节点的路径
+      const roots = currentSideData.nodes.filter((n) => inDeg.get(n) === 0);
+      if (roots.length === 0 && currentSideData.nodes.length > 0) roots.push(currentSideData.nodes[0]);
+
+      const parent = new Map();
+      const visited = new Set(roots);
+      const queue = [...roots];
+      while (queue.length > 0) {
+        const cur = queue.shift();
+        if (cur === targetNodeName) break;
+        for (const nxt of adj.get(cur) || []) {
+          if (!visited.has(nxt)) {
+            visited.add(nxt);
+            parent.set(nxt, cur);
+            queue.push(nxt);
+          }
+        }
       }
-      const joined = groups.map((g) => ANCHOR_GROUP_SHORT[g] || g).join("/");
-      return `${joined} ×${validNodes.length}`;
+
+      const pathNodes = new Set([targetNodeName]);
+      const pathEdges = new Set();
+      let p = targetNodeName;
+      while (parent.has(p)) {
+        const prev = parent.get(p);
+        pathNodes.add(prev);
+        pathEdges.add(`${prev}\u0000${p}`);
+        p = prev;
+      }
+
+      nodeEls.forEach((el) => {
+        const name = el.getAttribute("data-node");
+        if (name === targetNodeName) el.classList.add("flow-current");
+        else if (pathNodes.has(name)) el.classList.add("flow-visited");
+      });
+
+      edgeEls.forEach((el) => {
+        const key = `${el.getAttribute("data-from")}\u0000${el.getAttribute("data-to")}`;
+        if (pathEdges.has(key)) {
+          el.classList.add("flow-traversed");
+          el.setAttribute("marker-end", "url(#side-arrow-active)");
+        }
+      });
     }
 
     function clearAnchorHighlight() {
@@ -1069,8 +1141,9 @@
         }));
       });
 
-      const summary = groupLabel || formatAnchorGroupLabel(hwIds);
-      const tipText = `锚点：${sideNodeName} → ${summary}`;
+      const tipText = groupLabel
+        ? `锚点：${sideNodeName} → ${groupLabel}`
+        : `锚点：${sideNodeName}（${validNodes.length} 个硬件）`;
       const tipW = Math.max(160, estimateTextWidth(tipText, 12) + 24);
       const tipH = 28;
       let tx = (minX + maxX) / 2 - tipW / 2;
@@ -1090,6 +1163,7 @@
     function renderSideDiagram(side) {
       const box = document.getElementById("side-diagram");
       clearAnchorHighlight();
+      currentSideData = side || null;
       if (!side || !Array.isArray(side.nodes) || side.nodes.length === 0) {
         box.style.display = "none";
         box.innerHTML = "";
@@ -1135,15 +1209,14 @@
       const sortedRanks = Array.from(layersMap.keys()).sort((a, b) => a - b);
       const maxCols = Math.max(1, ...sortedRanks.map((r) => layersMap.get(r).length));
 
-      const nodeLabels = new Map();
+      const nodeAnchors = new Map();
       let maxNeededW = 115;
       nodes.forEach((name) => {
-        const rawAnchor = anchors[name];
-        const hwIds = Array.isArray(rawAnchor) ? rawAnchor.filter((id) => Boolean(NODES[id])) : [];
-        const groupLabel = hwIds.length > 0 ? formatAnchorGroupLabel(hwIds) : "";
-        nodeLabels.set(name, { hwIds, groupLabel });
+        const parsed = parseAnchor(anchors[name]);
+        nodeAnchors.set(name, parsed);
         const titleW = estimateTextWidth(name, 12) + 24;
-        const subW = groupLabel ? estimateTextWidth(`⚓ ${groupLabel}`, 10.5) + 34 : 0;
+        const subText = parsed.ids.length > 0 ? (parsed.name ? `⚓ ${parsed.name}` : "⚓") : "";
+        const subW = subText ? estimateTextWidth(subText, 10.5) + 34 : 0;
         maxNeededW = Math.max(maxNeededW, titleW, subW);
       });
 
@@ -1183,6 +1256,13 @@
       });
       marker.appendChild(svgEl("path", { d: "M 0 1 L 10 5 L 0 9 z", fill: "#787166" }));
       defs.appendChild(marker);
+
+      const activeMarker = svgEl("marker", {
+        id: "side-arrow-active", viewBox: "0 0 10 10",
+        refX: 8, refY: 5, markerWidth: 6, markerHeight: 6, orient: "auto-start-reverse"
+      });
+      activeMarker.appendChild(svgEl("path", { d: "M 0 1 L 10 5 L 0 9 z", fill: "#ea580c" }));
+      defs.appendChild(activeMarker);
       svg.appendChild(defs);
 
       // 渲染边与标签
@@ -1195,7 +1275,10 @@
         const p2 = getEdgePoint(pt, pf);
         edgeGroup.appendChild(svgEl("line", {
           x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y,
-          class: "side-edge", "marker-end": "url(#side-arrow)"
+          class: "side-edge",
+          "data-from": from,
+          "data-to": to,
+          "marker-end": "url(#side-arrow)"
         }));
         if (label) {
           const mx = (p1.x + p2.x) / 2;
@@ -1216,10 +1299,13 @@
       const nodeGroup = svgEl("g");
       nodes.forEach((name) => {
         const p = pos.get(name);
-        const rawAnchor = anchors[name];
-        const hwIds = Array.isArray(rawAnchor) ? rawAnchor.filter((id) => Boolean(NODES[id])) : [];
+        const parsed = nodeAnchors.get(name) || { name: "", ids: [] };
+        const hwIds = parsed.ids;
         const hasValidAnchor = hwIds.length > 0;
-        const ng = svgEl("g", { class: "side-node" + (hasValidAnchor ? " has-anchor" : "") });
+        const ng = svgEl("g", {
+          class: "side-node" + (hasValidAnchor ? " has-anchor" : ""),
+          "data-node": name
+        });
 
         ng.appendChild(svgEl("rect", { x: p.x, y: p.y, width: p.w, height: p.h, rx: 6 }));
         ng.appendChild(svgEl("text", {
@@ -1228,16 +1314,16 @@
         }, name));
 
         if (hasValidAnchor) {
-          const groupLabel = formatAnchorGroupLabel(hwIds);
+          const anchorText = parsed.name ? `⚓ ${parsed.name}` : "⚓";
           ng.appendChild(svgEl("text", {
             x: p.x + p.w / 2,
             y: p.y + 33,
             class: "side-anchor-tag"
-          }, `⚓ ${groupLabel}`));
+          }, anchorText));
 
           const activate = () => {
             ng.classList.add("active");
-            showAnchorHighlight(hwIds, name, groupLabel);
+            showAnchorHighlight(hwIds, name, parsed.name);
           };
           const deactivate = () => {
             ng.classList.remove("active");
@@ -1367,6 +1453,7 @@
       if (og) og.style.opacity = "1";
       const player = document.getElementById("flow-player");
       if (player) player.style.display = "none";
+      updateSideFlowHighlight(null);
       const selectedLayer = LAYERS.find((l) => l.id === selectedLayerId);
       renderFlowsPanel(selectedLayer || null);
     }
@@ -1461,6 +1548,9 @@
           drawLabelPill(activeLabelGroup, first.x + first.w / 2, first.y - 16, curStep.label, "#c2410c", 12, placedPills);
         }
       }
+
+      // 同步高亮副图对应节点与走过的边（step 无 side 时副图保持原样）
+      updateSideFlowHighlight(curStep.side || null);
 
       // 更新右侧栏播放器内容
       player.style.display = "flex";

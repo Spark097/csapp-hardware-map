@@ -170,6 +170,12 @@ if (!Array.isArray(layers)) {
                 });
               }
             }
+            if (step.side !== undefined) {
+              const sideNodes = layer.side && Array.isArray(layer.side.nodes) ? layer.side.nodes : [];
+              if (typeof step.side !== "string" || !sideNodes.includes(step.side)) {
+                errors.push(`${sTag}.side 节点 "${step.side}" 不在 side.nodes 中`);
+              }
+            }
           });
         });
       }
@@ -216,12 +222,22 @@ if (!Array.isArray(layers)) {
           if (!layer.side.anchors || typeof layer.side.anchors !== "object" || Array.isArray(layer.side.anchors)) {
             errors.push(`${tag} -> side.anchors 必须是键值对象`);
           } else {
-            for (const [nodeName, hwIds] of Object.entries(layer.side.anchors)) {
+            for (const [nodeName, rawAnchor] of Object.entries(layer.side.anchors)) {
               if (!sideNodeSet.has(nodeName)) {
                 errors.push(`${tag} -> side.anchors["${nodeName}"] 对应的节点不在 side.nodes 中`);
               }
-              if (!Array.isArray(hwIds) || hwIds.length === 0) {
-                errors.push(`${tag} -> side.anchors["${nodeName}"] 必须是非空硬件 ID 数组（例如 ["mem.dram"]）`);
+              const isArr = Array.isArray(rawAnchor);
+              const isObj = rawAnchor && typeof rawAnchor === "object" && !isArr && Array.isArray(rawAnchor.ids);
+              if (!isArr && !isObj) {
+                errors.push(`${tag} -> side.anchors["${nodeName}"] 必须是硬件 ID 数组或 { name: "组名", ids: [...] }`);
+                continue;
+              }
+              if (isObj && rawAnchor.name !== undefined && typeof rawAnchor.name !== "string") {
+                errors.push(`${tag} -> side.anchors["${nodeName}"].name 必须是字符串`);
+              }
+              const hwIds = isArr ? rawAnchor : rawAnchor.ids;
+              if (hwIds.length === 0) {
+                errors.push(`${tag} -> side.anchors["${nodeName}"] 硬件 ID 数组不能为空`);
                 continue;
               }
               hwIds.forEach((hwId, i) => {
