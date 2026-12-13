@@ -146,5 +146,54 @@ const LAYERS = [
         "调度器": ["cpu.reg", "mem.dram"]
       }
     }
+  },
+  {
+    id: "L05b",
+    title: "fork / exec / wait",
+    highlight: ["cpu.pc", "cpu.reg", "mem.dram", "io.ssd", "cpu.mmu"],
+    arrows: [["io.ssd", "mem.dram", "exec：载入程序文件"]],
+    notes: {
+      "cpu.pc":   "fork 后父子进程的 PC 相同",
+      "cpu.reg":  "fork 后 rax 不同：父进程 = 子 PID，子进程 = 0",
+      "mem.dram": "进程表；僵尸进程只剩 PID + 退出码",
+      "io.ssd":   "程序文件，如 /bin/ls",
+      "cpu.mmu":  "exec 后换成新的页表"
+    },
+    explain: "Unix 把创建进程拆成两步：fork 复制自己（寄存器、地址空间、文件表），父子进程从同一个 PC 返回，只有 rax 不同；exec 丢掉地址空间、换成新程序，PID 不变。两步之间，子进程可以先做好重定向等准备。进程 exit 后只留下 PID 和退出码，成为僵尸，等父进程 waitpid 取走后才彻底消失。",
+    lab: { task: "fork 打印两次；用 ps 观察 Z 状态的僵尸进程", result: null },
+    terms: {
+      "fork":     "复制当前进程。调用一次返回两次：父进程得到子进程 PID，子进程得到 0。依靠写时复制（L06）所以很快。",
+      "execve":   "在当前进程里换成另一个程序：地址空间重建，PC 指向新程序入口，PID 不变；成功时不会返回。",
+      "僵尸进程": "已经结束、但父进程还没有 wait 的进程，只剩一条 PID + 退出码的记录。",
+      "孤儿进程": "父进程先退出的子进程，由 1 号进程 init 收养，并由 init 负责收尸。"
+    },
+    flows: [{
+      name: "shell 执行 ls -l",
+      steps: [
+        { at: ["cpu.pc", "cpu.cu"],       label: "① fork",        text: "shell 调用 fork，通过陷阱进入内核" },
+        { from: "cpu.reg", to: "mem.dram", label: "② 复制上下文", text: "复制寄存器、文件表；地址空间共享，写时才复制" },
+        { at: ["cpu.reg"],                label: "③ 返回两次",    text: "同一个 PC；rax：父进程 = 子 PID，子进程 = 0" },
+        { at: ["cpu.pc"],                 label: "④ 子进程分支",  text: "子进程判断 pid==0 → 调用 execve(\"/bin/ls\")" },
+        { from: "io.ssd", to: "mem.dram", label: "⑤ exec 重建",   text: "丢掉旧地址空间，按程序文件建新的；代码按需调入" },
+        { from: "mem.dram", to: "cpu.pc", label: "⑥ 跳到入口",    text: "PC = ls 的入口地址，PID 不变" },
+        { at: ["cpu.cu"],                 label: "⑦ 父进程等待",  text: "父进程调用 waitpid 后阻塞，主动让出 CPU" },
+        { at: ["mem.dram"],               label: "⑧ exit → 僵尸", text: "ls 结束，内存释放，只留下 PID + 退出码" },
+        { from: "mem.dram", to: "cpu.reg", label: "⑨ 收尸",       text: "父进程被唤醒，waitpid 取走退出码，记录删除" }
+      ]
+    }],
+    side: {
+      nodes: ["shell（PID 100）", "子进程 101：shell 代码", "子进程 101：ls 代码", "僵尸 101", "消失"],
+      edges: [
+        ["shell（PID 100）", "子进程 101：shell 代码", "fork"],
+        ["子进程 101：shell 代码", "子进程 101：ls 代码", "exec（PID 不变）"],
+        ["子进程 101：ls 代码", "僵尸 101", "exit"],
+        ["僵尸 101", "消失", "父进程 waitpid"]
+      ],
+      anchors: {
+        "子进程 101：shell 代码": ["cpu.reg", "cpu.pc"],
+        "子进程 101：ls 代码": ["io.ssd", "mem.dram", "cpu.mmu"],
+        "僵尸 101": ["mem.dram"]
+      }
+    }
   }
 ];
