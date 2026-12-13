@@ -95,7 +95,7 @@ const LAYERS = [
   {
     id: "L05a",
     title: "异常与上下文切换",
-    highlight: ["io.timer", "irq.ctrl", "cpu.cu", "cpu.pc", "cpu.reg", "mem.dram", "cache.l1d"],
+    highlight: ["io.timer", "irq.ctrl", "cpu.cu", "cpu.pc", "cpu.reg", "cpu.mmu", "mem.dram", "cache.l1d"],
     arrows: [
       ["io.timer", "irq.ctrl", "① 时钟中断"],
       ["irq.ctrl", "cpu.cu",   "② 异常号 → 查异常表"],
@@ -105,7 +105,9 @@ const LAYERS = [
     ],
     notes: {
       "cpu.pc":    "被异常强行改写",
-      "cpu.reg":   "上下文：随进程换进换出",
+      "cpu.reg":   "上下文随进程换进换出；模式位（x86 的 CPL）也在这里",
+      "cpu.cu":    "门卫 1：用户态执行特权指令 → 故障",
+      "cpu.mmu":   "门卫 2：页表 U/S 位，用户态访问内核页 → 故障",
       "mem.dram":  "异常表 + 每个进程的上下文结构体",
       "cache.l1d": "切换后缓存被污染，要重新焐热",
       "io.timer":  "保证内核一定能收回 CPU"
@@ -113,7 +115,7 @@ const LAYERS = [
     explain: "PC 本来由程序自己控制。异常（中断、陷阱、故障、终止）让硬件按编号查异常表，把 PC 强行改成内核处理程序的地址，同时切到内核态。系统调用是用户态进入内核的受控入口。内核在定时器中断或进程等待 I/O 时，保存当前进程的 PC 和寄存器，再换上另一个进程的，这就是上下文切换。主要代价是缓存被污染。",
     lab: { task: "两个 yes 抢同一个核，观察 ctxt_switches", result: null },
     terms: {
-      "用户态 / 内核态": "CPU 的模式位。用户态不能执行特权指令、不能访问内核内存；进入内核态的唯一途径是异常。",
+      "用户态 / 内核态": "CPU 内部的一个状态位（x86 的 CPL：0 为内核态，3 为用户态）。CU 拦截用户态的特权指令，MMU 拦截用户态对内核页的访问。进入内核态的唯一途径是异常。",
       "系统调用": "程序主动触发的陷阱，是用户态请内核办事的受控入口。",
       "上下文": "进程恢复运行所需的全部状态：PC、寄存器、页表指针、打开的文件等。"
     },
