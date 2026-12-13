@@ -45,7 +45,7 @@ const LAYERS = [
       ],
       anchors: {
         "处理器": ["cpu.pc", "cpu.cu", "cpu.alu", "cpu.reg"],
-        "主存": ["mem.dram", "cpu.mmu", "cpu.tlb"],
+        "主存": ["cpu.mmu", "cpu.tlb", "cache.l1d", "cache.l2", "cache.l3", "cpu.imc", "mem.dram"],
         "I/O 设备": ["io.ssd", "io.nic", "io.periph"]
       }
     }

@@ -184,8 +184,7 @@
     }
     .side-anchor-tag {
       fill: #0369a1;
-      font-size: 9px;
-      font-family: monospace;
+      font-size: 9.5px;
       text-anchor: middle;
       pointer-events: none;
     }
@@ -763,8 +762,15 @@
     };
 
     function formatAnchorGroupLabel(hwIds) {
-      const validNodes = hwIds.map((id) => NODES[id]).filter(Boolean);
+      const validIds = hwIds.filter((id) => Boolean(NODES[id]));
+      const validNodes = validIds.map((id) => NODES[id]);
       if (validNodes.length === 0) return "";
+      const hasAddrTrans = validIds.includes("cpu.mmu") || validIds.includes("cpu.tlb");
+      const hasMem = validNodes.some((n) => n.group === "mem");
+      const hasCache = validNodes.some((n) => n.group === "cache");
+      if (hasMem && hasCache && hasAddrTrans) {
+        return `存储层次 + 地址翻译 ×${validNodes.length}`;
+      }
       const groups = [];
       validNodes.forEach((n) => {
         if (!groups.includes(n.group)) groups.push(n.group);
@@ -789,31 +795,45 @@
       const validNodes = hwIds.map((id) => ({ id, node: NODES[id] })).filter((x) => x.node);
       if (validNodes.length === 0) return;
 
+      // 组内元件之间用细虚线相连（最近邻最小生成树，避免杂乱交叉）
+      if (validNodes.length > 1) {
+        const connected = new Set([0]);
+        while (connected.size < validNodes.length) {
+          let bestA = -1, bestB = -1, bestDist = Infinity;
+          for (const i of connected) {
+            const na = validNodes[i].node;
+            const ax = na.x + na.w / 2, ay = na.y + na.h / 2;
+            for (let j = 0; j < validNodes.length; j++) {
+              if (connected.has(j)) continue;
+              const nb = validNodes[j].node;
+              const dist = Math.hypot(nb.x + nb.w / 2 - ax, nb.y + nb.h / 2 - ay);
+              if (dist < bestDist) { bestDist = dist; bestA = i; bestB = j; }
+            }
+          }
+          if (bestB === -1) break;
+          connected.add(bestB);
+          const na = validNodes[bestA].node, nb = validNodes[bestB].node;
+          const p1 = getEdgePoint(na, nb);
+          const p2 = getEdgePoint(nb, na);
+          ag.appendChild(svgEl("line", {
+            x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y,
+            stroke: "#d97706",
+            "stroke-width": 1.8,
+            "stroke-dasharray": "5 4",
+            "stroke-opacity": 0.85,
+            "pointer-events": "none",
+            class: "anchor-group-link"
+          }));
+        }
+      }
+
+      // 组内每个元件逐个加橙色光晕，不画外接大框
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
       validNodes.forEach(({ node: n }) => {
         minX = Math.min(minX, n.x);
         minY = Math.min(minY, n.y);
         maxX = Math.max(maxX, n.x + n.w);
         maxY = Math.max(maxY, n.y + n.h);
-      });
-
-      // 外围虚线框把这一组硬件元件圈在一起
-      const boxPad = 14;
-      const gx = Math.max(8, minX - boxPad);
-      const gy = Math.max(54, minY - boxPad);
-      const gw = Math.min(1592, maxX + boxPad) - gx;
-      const gh = Math.min(892, maxY + boxPad) - gy;
-      ag.appendChild(svgEl("rect", {
-        x: gx, y: gy, width: gw, height: gh, rx: 14,
-        fill: "rgba(245, 158, 11, 0.06)",
-        stroke: "#d97706",
-        "stroke-width": 2.4,
-        "stroke-dasharray": "8 5",
-        "pointer-events": "none"
-      }));
-
-      // 组内每个元件全部高亮闪烁
-      validNodes.forEach(({ node: n }) => {
         ag.appendChild(svgEl("rect", {
           x: n.x - 4, y: n.y - 4, width: n.w + 8, height: n.h + 8, rx: 10,
           class: "anchor-pulse-rect"
@@ -824,9 +844,9 @@
       const tipText = `锚点：${sideNodeName} → ${summary}`;
       const tipW = Math.max(160, estimateTextWidth(tipText, 12) + 24);
       const tipH = 28;
-      let tx = gx + gw / 2 - tipW / 2;
+      let tx = (minX + maxX) / 2 - tipW / 2;
       tx = Math.max(16, Math.min(1600 - tipW - 16, tx));
-      const ty = gy > 88 ? gy - tipH - 8 : Math.min(864, gy + gh + 8);
+      const ty = minY > 86 ? minY - tipH - 12 : Math.min(864, maxY + 12);
 
       ag.appendChild(svgEl("rect", {
         x: tx, y: ty, width: tipW, height: tipH, rx: 6,
@@ -886,13 +906,27 @@
       const sortedRanks = Array.from(layersMap.keys()).sort((a, b) => a - b);
       const maxCols = Math.max(1, ...sortedRanks.map((r) => layersMap.get(r).length));
 
+      const nodeLabels = new Map();
+      let maxNeededW = 115;
+      nodes.forEach((name) => {
+        const rawAnchor = anchors[name];
+        const hwIds = Array.isArray(rawAnchor) ? rawAnchor.filter((id) => Boolean(NODES[id])) : [];
+        const groupLabel = hwIds.length > 0 ? formatAnchorGroupLabel(hwIds) : "";
+        nodeLabels.set(name, { hwIds, groupLabel });
+        const titleW = estimateTextWidth(name, 12) + 24;
+        const subW = groupLabel ? estimateTextWidth(`⚓ ${groupLabel}`, 10.5) + 34 : 0;
+        maxNeededW = Math.max(maxNeededW, titleW, subW);
+      });
+
       const padX = 16;
       const padY = 14;
       const colGap = 16;
       const rowGap = 38;
-      const nodeH = 42;
+      const nodeH = 44;
       const minCanvasW = 300;
-      const nodeW = maxCols === 1 ? 220 : Math.max(115, Math.floor((minCanvasW - padX * 2 - colGap * (maxCols - 1)) / maxCols));
+      const nodeW = maxCols === 1
+        ? Math.max(220, Math.ceil(maxNeededW))
+        : Math.max(Math.ceil(maxNeededW), Math.floor((minCanvasW - padX * 2 - colGap * (maxCols - 1)) / maxCols));
       const canvasW = Math.max(minCanvasW, padX * 2 + maxCols * nodeW + Math.max(0, maxCols - 1) * colGap);
       const canvasH = padY * 2 + sortedRanks.length * nodeH + Math.max(0, sortedRanks.length - 1) * rowGap;
 
