@@ -495,6 +495,185 @@
       }
     }
 
+    function estimateTextWidth(text, fontSize) {
+      let w = 0;
+      for (const ch of String(text)) {
+        w += /[\u0000-\u00ff]/.test(ch) ? fontSize * 0.62 : fontSize * 1.05;
+      }
+      return w;
+    }
+
+    function boxesOverlap(a, b, pad = 2) {
+      return !(a.x + a.w + pad <= b.x || b.x + b.w + pad <= a.x ||
+               a.y + a.h + pad <= b.y || b.y + b.h + pad <= a.y);
+    }
+
+    function drawLabelPill(parent, x, y, text, color, fontSize = 11, placedPills = []) {
+      const padX = 7;
+      const pillH = fontSize + 8;
+      const pillW = Math.max(28, estimateTextWidth(text, fontSize) + padX * 2);
+      const clampX = (vx) => Math.max(pillW / 2 + 8, Math.min(1600 - pillW / 2 - 8, vx));
+      const clampY = (vy) => Math.max(pillH / 2 + 6, Math.min(900 - pillH / 2 - 6, vy));
+
+      const yOffsets = [0, -20, 20, -40, 40, -60, 60];
+      let chosen = null;
+      for (const dy of yOffsets) {
+        const cx = clampX(x);
+        const cy = clampY(y + dy);
+        const rect = { x: cx - pillW / 2, y: cy - pillH / 2, w: pillW, h: pillH };
+        if (!placedPills.some((p) => boxesOverlap(rect, p, 3))) {
+          chosen = { cx, cy, rect };
+          break;
+        }
+      }
+      if (!chosen) {
+        const cx = clampX(x), cy = clampY(y);
+        chosen = { cx, cy, rect: { x: cx - pillW / 2, y: cy - pillH / 2, w: pillW, h: pillH } };
+      }
+      placedPills.push(chosen.rect);
+
+      parent.appendChild(svgEl("rect", {
+        x: chosen.rect.x,
+        y: chosen.rect.y,
+        width: pillW,
+        height: pillH,
+        rx: 4,
+        fill: "#fbf9f5",
+        "fill-opacity": 0.95,
+        stroke: color,
+        "stroke-opacity": 0.5,
+        "stroke-width": 1
+      }));
+      parent.appendChild(svgEl("text", {
+        x: chosen.cx,
+        y: chosen.cy + fontSize * 0.36,
+        fill: color,
+        "font-size": fontSize,
+        "font-weight": 700,
+        "text-anchor": "middle"
+      }, text));
+    }
+
+    function pointInBox(px, py, box, pad = 6) {
+      return px >= box.x - pad && px <= box.x + box.w + pad &&
+             py >= box.y - pad && py <= box.y + box.h + pad;
+    }
+
+    function roundedPolylinePath(pts, radius = 14) {
+      if (pts.length < 2) return "";
+      if (pts.length === 2) return `M ${pts[0].x} ${pts[0].y} L ${pts[1].x} ${pts[1].y}`;
+      let d = `M ${pts[0].x} ${pts[0].y}`;
+      for (let i = 1; i < pts.length - 1; i++) {
+        const prev = pts[i - 1], curr = pts[i], next = pts[i + 1];
+        const d1 = Math.hypot(curr.x - prev.x, curr.y - prev.y);
+        const d2 = Math.hypot(next.x - curr.x, next.y - curr.y);
+        const r = Math.min(radius, d1 / 2, d2 / 2);
+        const pIn = { x: curr.x - ((curr.x - prev.x) / (d1 || 1)) * r, y: curr.y - ((curr.y - prev.y) / (d1 || 1)) * r };
+        const pOut = { x: curr.x + ((next.x - curr.x) / (d2 || 1)) * r, y: curr.y + ((next.y - curr.y) / (d2 || 1)) * r };
+        d += ` L ${pIn.x} ${pIn.y} Q ${curr.x} ${curr.y} ${pOut.x} ${pOut.y}`;
+      }
+      const last = pts[pts.length - 1];
+      return d + ` L ${last.x} ${last.y}`;
+    }
+
+    function computeArrowRoute(fromId, toId, label = "") {
+      const nf = NODES[fromId], nt = NODES[toId];
+      const p1Straight = getEdgePoint(nf, nt);
+      const p2Straight = getEdgePoint(nt, nf);
+
+      const obstacles = Object.entries(NODES)
+        .filter(([id]) => id !== fromId && id !== toId)
+        .map(([, n]) => n);
+
+      const segmentHits = (a, b) => {
+        const steps = Math.max(8, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 14));
+        let hits = 0;
+        for (let i = 1; i < steps; i++) {
+          const t = i / steps;
+          const x = a.x + (b.x - a.x) * t;
+          const y = a.y + (b.y - a.y) * t;
+          if (x < 10 || x > 1590 || y < 54 || y > 890) hits += 3;
+          for (const ob of obstacles) {
+            if (pointInBox(x, y, ob, 6)) { hits += 1; break; }
+          }
+        }
+        return hits;
+      };
+
+      if (segmentHits(p1Straight, p2Straight) === 0) {
+        let labelX = (p1Straight.x + p2Straight.x) / 2;
+        let labelY = (p1Straight.y + p2Straight.y) / 2 - 12;
+        const gapX = Math.abs(p2Straight.x - p1Straight.x);
+        const gapY = Math.abs(p2Straight.y - p1Straight.y);
+        const estW = estimateTextWidth(label, 11) + 14;
+        // 窄水平间距的相邻框：把标签移到框外下沿或上沿的空白行距，避免压住左右框边
+        if (gapY < 20 && estW > gapX - 4) {
+          const belowY = Math.max(nf.y + nf.h, nt.y + nt.h) + 14;
+          const aboveY = Math.min(nf.y, nt.y) - 14;
+          const belowClear = !obstacles.some((ob) => pointInBox(labelX, belowY, ob, 10));
+          labelY = belowClear && belowY < 880 ? belowY : aboveY;
+        }
+        return {
+          d: `M ${p1Straight.x} ${p1Straight.y} L ${p2Straight.x} ${p2Straight.y}`,
+          labelX,
+          labelY
+        };
+      }
+
+      // 遇到中间遮挡时，优先沿空白走廊走圆角折线
+      const fcx = nf.x + nf.w / 2, fcy = nf.y + nf.h / 2;
+      const tcx = nt.x + nt.w / 2, tcy = nt.y + nt.h / 2;
+      const hCorridors = [526, 70, 678, 868];
+      const vCorridors = [32, 447, 640, 805, 1145, 1555];
+
+      const candidates = [];
+      const evalPolyline = (midPts) => {
+        const firstTarget = midPts[0];
+        const lastPrev = midPts[midPts.length - 1];
+        const start = getEdgePoint(nf, { x: firstTarget.x, y: firstTarget.y, w: 0, h: 0 });
+        const end = getEdgePoint(nt, { x: lastPrev.x, y: lastPrev.y, w: 0, h: 0 });
+        const pts = [start, ...midPts, end];
+        let hits = 0, totalLen = 0;
+        let bestSeg = { score: -1, mx: start.x, my: start.y };
+        for (let i = 0; i < pts.length - 1; i++) {
+          const a = pts[i], b = pts[i + 1];
+          const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+          totalLen += segLen;
+          hits += segmentHits(a, b);
+          const isHoriz = Math.abs(b.y - a.y) < 1;
+          const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+          const labelBlocked = obstacles.some((ob) => pointInBox(mx, my, ob, 18));
+          const segScore = (labelBlocked ? 0 : 1000) + (isHoriz ? segLen * 1.6 : segLen);
+          if (segScore > bestSeg.score) {
+            bestSeg = { score: segScore, mx, my };
+          }
+        }
+        candidates.push({
+          score: hits * 5000 + totalLen,
+          d: roundedPolylinePath(pts, 14),
+          labelX: bestSeg.mx,
+          labelY: bestSeg.my
+        });
+      };
+
+      // 单拐点 L 形
+      evalPolyline([{ x: fcx, y: tcy }]);
+      evalPolyline([{ x: tcx, y: fcy }]);
+      // 双拐点走廊
+      hCorridors.forEach((hy) => evalPolyline([{ x: fcx, y: hy }, { x: tcx, y: hy }]));
+      vCorridors.forEach((vx) => evalPolyline([{ x: vx, y: fcy }, { x: vx, y: tcy }]));
+      // 三拐点走廊（如从下区绕左边界上 CPU）
+      hCorridors.forEach((hy) => {
+        vCorridors.forEach((vx) => {
+          evalPolyline([{ x: fcx, y: hy }, { x: vx, y: hy }, { x: vx, y: tcy }]);
+          evalPolyline([{ x: vx, y: fcy }, { x: vx, y: hy }, { x: tcx, y: hy }]);
+        });
+      });
+
+      candidates.sort((a, b) => a.score - b.score);
+      return candidates[0];
+    }
+
     function renderOverlays() {
       const defs = document.getElementById("svg-defs");
       const og = document.getElementById("layer-overlays");
@@ -510,6 +689,11 @@
         rect.setAttribute("stroke-width", "2");
         rect.style.filter = "none";
       }
+
+      const arrowGroup = svgEl("g");
+      const labelGroup = svgEl("g");
+      og.append(arrowGroup, labelGroup);
+      const placedPills = [];
 
       LAYERS.forEach((layer, idx) => {
         if (!activeLayers.has(layer.id)) return;
@@ -531,31 +715,27 @@
           }
         });
 
-        (layer.arrows || []).forEach(([fromId, toId, label]) => {
-          const nf = NODES[fromId], nt = NODES[toId];
-          if (!nf || !nt) return;
-          const p1 = getEdgePoint(nf, nt);
-          const p2 = getEdgePoint(nt, nf);
-          og.appendChild(svgEl("line", {
-            x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y,
-            stroke: color, "stroke-width": 3, "marker-end": `url(#arrow-${layer.id})`
-          }));
-          if (label) {
-            const mx = (p1.x + p2.x) / 2;
-            const my = (p1.y + p2.y) / 2 - 8;
-            og.appendChild(svgEl("text", {
-              x: mx, y: my, fill: color, "font-size": 12, "font-weight": 600, "text-anchor": "middle"
-            }, label));
-          }
-        });
-
         for (const [id, note] of Object.entries(layer.notes || {})) {
           const n = NODES[id];
           if (!n) continue;
-          og.appendChild(svgEl("text", {
-            x: n.x + n.w / 2, y: n.y - 8, fill: color, class: "note-badge", "text-anchor": "middle"
-          }, note));
+          drawLabelPill(labelGroup, n.x + n.w / 2, n.y - 12, note, color, 11, placedPills);
         }
+
+        (layer.arrows || []).forEach(([fromId, toId, label]) => {
+          const nf = NODES[fromId], nt = NODES[toId];
+          if (!nf || !nt) return;
+          const route = computeArrowRoute(fromId, toId, label || "");
+          arrowGroup.appendChild(svgEl("path", {
+            d: route.d,
+            fill: "none",
+            stroke: color,
+            "stroke-width": 2.8,
+            "marker-end": `url(#arrow-${layer.id})`
+          }));
+          if (label) {
+            drawLabelPill(labelGroup, route.labelX, route.labelY, label, color, 11, placedPills);
+          }
+        });
       });
     }
 
