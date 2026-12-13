@@ -152,13 +152,19 @@ if (!Array.isArray(layers)) {
           if (!layer.side.anchors || typeof layer.side.anchors !== "object" || Array.isArray(layer.side.anchors)) {
             errors.push(`${tag} -> side.anchors 必须是键值对象`);
           } else {
-            for (const [nodeName, hwId] of Object.entries(layer.side.anchors)) {
+            for (const [nodeName, hwIds] of Object.entries(layer.side.anchors)) {
               if (!sideNodeSet.has(nodeName)) {
                 errors.push(`${tag} -> side.anchors["${nodeName}"] 对应的节点不在 side.nodes 中`);
               }
-              if (!VALID_HARDWARE_IDS.has(hwId)) {
-                errors.push(`${tag} -> side.anchors["${nodeName}"] 非法硬件 ID: "${hwId}"`);
+              if (!Array.isArray(hwIds) || hwIds.length === 0) {
+                errors.push(`${tag} -> side.anchors["${nodeName}"] 必须是非空硬件 ID 数组（例如 ["mem.dram"]）`);
+                continue;
               }
+              hwIds.forEach((hwId, i) => {
+                if (!VALID_HARDWARE_IDS.has(hwId)) {
+                  errors.push(`${tag} -> side.anchors["${nodeName}"][${i}] 非法硬件 ID: "${hwId}"`);
+                }
+              });
             }
           }
         }

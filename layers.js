@@ -8,7 +8,7 @@
 //   arrows: [["cpu.pc", "cache.l1i", "取指"]],
 //   notes: { "cache.l1i": "约 4 周期" },
 //   explain: "200 字以内的说明",
-//   side: null // 或 { nodes: ["节点A", "节点B"], edges: [["节点A", "节点B", "关系"]], anchors: { "节点A": "mem.dram" } }
+//   side: null // 或 { nodes: ["节点A", "节点B"], edges: [["节点A", "节点B", "关系"]], anchors: { "节点A": ["mem.dram"] } }（anchors 的值一律为数组）
 // }
 // =========================================================================
 const LAYERS = [
@@ -43,7 +43,11 @@ const LAYERS = [
         ["虚拟内存", "文件", "包含"],
         ["文件", "I/O 设备", "抽象"]
       ],
-      anchors: { "处理器": "cpu.cu", "主存": "mem.dram", "I/O 设备": "io.ssd" }
+      anchors: {
+        "处理器": ["cpu.pc", "cpu.cu", "cpu.alu", "cpu.reg"],
+        "主存": ["mem.dram", "cpu.mmu", "cpu.tlb"],
+        "I/O 设备": ["io.ssd", "io.nic", "io.periph"]
+      }
     }
   }
 ];
