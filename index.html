@@ -1373,7 +1373,8 @@
       const maxCols = Math.max(1, ...sortedRanks.map((r) => layersMap.get(r).length));
 
       // 节点名太长时折行：先在第一个「：」后断开，再按宽度断（英文单词不拆开），让多列副图在窄侧栏里也看得清
-      const SIDE_LINE_MAX_W = 110;
+      // 三列及以上才需要压窄；两列以内放得下，尽量不折行，避免折出只剩一个字的行
+      const SIDE_LINE_MAX_W = maxCols >= 3 ? 110 : 170;
       function wrapSideName(name) {
         const ci = name.indexOf("：");
         const parts = (ci > 0 && ci < name.length - 1 && estimateTextWidth(name, 12) > SIDE_LINE_MAX_W)
@@ -1802,6 +1803,14 @@
       renderFlowsPanel(selectedLayer || null);
     }
 
+    // 场景、修法步骤不是图上某处发生的事：不贴在元件旁，改在横幅右侧显示。
+    // 判断：泳道流程里不填 lane 的步骤；或标签以「场景」「修：」开头（无泳道流程也适用）
+    function isBannerStep(flow, st) {
+      if (!st) return false;
+      if (Array.isArray(flow.lanes) && flow.lanes.length > 0 && !Number.isInteger(st.lane)) return true;
+      return /^(场景|修：)/.test(String(st.label || "").replace(/^[①-⑳]\s*/, ""));
+    }
+
     // 每个流程的步骤标签位置只算一次（按步骤顺序互相避让），之后翻到哪一步都不再移动
     const flowLabelLayoutCache = new Map();
     function getFlowLabelLayout(flow) {
@@ -1811,7 +1820,7 @@
       const scratch = svgEl("g");
       const layout = (flow.steps || []).map((st, i) => {
         // 泳道流程里不填 lane 的步骤（场景、修法）不是图上某处发生的事，主图上不贴标签
-        if (Array.isArray(flow.lanes) && flow.lanes.length > 0 && !Number.isInteger(st.lane)) return null;
+        if (isBannerStep(flow, st)) return null;
         const text = stepDisplayLabel(st, i);
         let ax = null, ay = null;
         if (st.from && st.to && NODES[st.from] && NODES[st.to]) {
@@ -1870,7 +1879,7 @@
       fg.appendChild(svgEl("rect", { x: bannerX, y: bannerY, width: bannerW, height: 30, rx: 15, fill: "#c2410c" }));
       fg.appendChild(svgEl("text", { x: bannerX + 14, y: bannerY + 20, fill: "#fff", "font-size": 14, "font-weight": 700 }, bannerText));
       // 场景、修法这类横跨说明步骤不贴在元件上，改在横幅右边显示，翻到这一步时主图上也看得到
-      if (Array.isArray(flow.lanes) && flow.lanes.length > 0 && !Number.isInteger(curStep.lane)) {
+      if (isBannerStep(flow, curStep)) {
         const calloutText = stepDisplayLabel(curStep, curIdx);
         const calloutX = bannerX + bannerW + 10;
         const calloutW = estimateTextWidth(calloutText, 14) + 28;
