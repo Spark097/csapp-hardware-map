@@ -299,7 +299,7 @@ const LAYERS = [
           { lane: 2, at: ["cpu.core2"], label: "B add→6", text: "B 在核 1 的寄存器里也算出 6" },
           { lane: 0, cross: 1, from: "cpu.reg", to: "cache.l1d", label: "A store 6", text: "A 写回 6" },
           { lane: 2, cross: 1, from: "cpu.core2", to: "cache.l3", label: "B store 6", text: "B 写回 6，覆盖了 A 的结果：加了两次，只多了 1", side: "竞态：丢失更新" },
-          { lane: 1, at: ["cache.l1d", "cpu.core2"], label: "加锁或 CAS", text: "synchronized：让 ①③⑤ 连续执行，B 进不来（悲观）；AtomicInteger：用 CAS 一条指令完成比较并写入，失败就重试（乐观）；volatile 无效，三步仍是三步。单核也会出这个问题：在 ① 和 ⑤ 之间被上下文切换即可", side: "synchronized / CAS" }
+          { lane: 1, at: ["cache.l1d", "cpu.core2"], label: "修：锁或 CAS", text: "这一步是修法，不是接着发生的事。synchronized：让 ①③⑤ 连续执行，B 进不来（悲观）；AtomicInteger：用 CAS 一条指令完成比较并写入，失败就重试（乐观）；volatile 无效，三步仍是三步。单核也会出这个问题：在 ① 和 ⑤ 之间被上下文切换即可", side: "synchronized / CAS" }
         ]
       },
       {
@@ -310,7 +310,7 @@ const LAYERS = [
           { lane: 0, cross: 1, from: "cpu.reg", to: "cache.l1d", label: "A 写 true", text: "线程 A 执行 stop = true；写入先进核 0 的写缓冲区。它在 L1d 之前，还不算进缓存，所以 MESI 也看不到，稍后才进 L1d", side: "写缓冲 · JIT · 重排" },
           { lane: 1, at: ["cache.l1d", "cache.l3"], label: "写入进 L1d", text: "写入落到 L1d 后 MESI 才开始起作用：让核 1 里这一行的旧副本作废。所以缓存是一致的，问题出在缓存前面（写缓冲区）和核里面（寄存器）" },
           { lane: 2, at: ["cpu.core2"], label: "B 不退出", text: "B 根本不再读内存，一直用寄存器里的 false，循环永不结束", side: "可见性：读到旧值" },
-          { lane: 1, at: ["cpu.reg", "cpu.core2"], label: "volatile", text: "把 stop 声明为 volatile：写后插屏障，写缓冲先排空；读时必须真读、不许用寄存器缓存。或者读写两侧都在同一把锁里。submit→Future.get 的写法天然安全，因为 get 本身就是交接点", side: "volatile / 锁 / get" }
+          { lane: 1, at: ["cpu.reg", "cpu.core2"], label: "修：volatile", text: "这一步是修法，不是接着发生的事：回到 ① 之前，把 stop 声明为 volatile（private volatile boolean stop）。效果：写后插屏障，写缓冲先排空；读时必须真读、不许用寄存器缓存。或者读写两侧都在同一把锁里。submit→Future.get 的写法天然安全，因为 get 本身就是交接点", side: "volatile / 锁 / get" }
         ]
       }
     ],
