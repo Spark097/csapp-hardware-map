@@ -36,8 +36,8 @@
       name: "按下 Ctrl+C → Java 程序优雅退出",
       lanes: ["键盘 / 终端", "内核", "Java 进程"], // 可选，定义泳道列；配合 step.lane / step.cross 渲染泳道图
       steps: [
-        { lane: 0, cross: 1, from: "io.periph", to: "irq.ctrl", label: "① 按下 Ctrl+C", text: "键盘产生中断", side: "待处理位图" },
-        { lane: 1, at: ["cpu.cu"], label: "② 检查时机", text: "返回用户态前检查待处理位" }
+        { lane: 0, cross: 1, from: "io.periph", to: "irq.ctrl", label: "按下 Ctrl+C", text: "键盘产生中断", side: "待处理位图" },
+        { lane: 1, at: ["cpu.cu"], label: "检查时机", text: "返回用户态前检查待处理位" }
       ]
     }
   ],
@@ -54,12 +54,13 @@
 - `①②③` 开头的条目后面，紧跟着的无标题句会缩进挂在该条下面，适合写补充说明。
 
 **`highlight`：决定静态时谁是亮的**
-- 选中图层时，不在 `highlight` 里的元件会淡到 35%。静态看图时需要看清的元件都要列进去，包括 `notes`、`arrows` 用到的元件。
+- 选中图层时，亮着的元件 = `highlight` ∪ `notes` 的元件 ∪ `arrows` 两端（页面自动合并），其余元件淡到 35%。`notes`、`arrows` 用到的元件不必在 `highlight` 里重复列；只想「亮着但不加注释」的元件才需要写进 `highlight`。
 - 只在 `flows` 里用到的元件可以不列：播放流程时，亮暗按该流程 `steps` 里的 `from`/`to`/`at` 重新计算。
 
 **`flows`：标签要能单独看懂**
-- 走过的步骤会在图上留下灰色标签，看图就要能顺着读出整个过程。所以 `label` 写成 **编号 + 主语 + 动作（+ 值）**，10 字以内，如 `① A load 5`、`⑤ A store 6`；不要只写 `① 第一步`、`③ 处理`。
-- `label` 必须以 `①②③…` 开头，编号与步骤顺序一致。
+- 走过的步骤会在图上留下灰色标签，看图就要能顺着读出整个过程。所以 `label` 写成 **主语 + 动作（+ 值）**，如 `A load 5`、`A store 6`；不要只写 `第一步`、`处理`。
+- **不要手写编号**：页面按步骤顺序自动加上 `①②③…`（写了会被校验拒绝）。
+- 有泳道的流程，`label` 加上编号后必须放得进泳道步骤框（约 8 个汉字或 13 个英文字符），超出时校验报错。
 - `name` 会显示在地图左上角的横幅上，写成 20 字以内、一眼能认出是哪个过程的名字。
 - 原因、解法等「为什么」写在 `text` 里，不要塞进 `label`。
 
@@ -91,11 +92,24 @@
 
 ## 3. 校验方式
 
-1. **命令行校验**（每次修改 `layers.js` 后、执行 `git commit` 前必须运行）：
+1. **命令行校验**（只需 Node）：
    ```powershell
    node scripts/validate.js
    ```
-2. **浏览器运行期校验**：双击打开 `index.html` 时自动执行 `validateLayers(LAYERS, NODES)`，若存在非法硬件 ID，会在控制台 `console.error` 输出详情，并在页面顶部弹出红色警告条。
+   - 检查硬件 ID、引用关系、泳道编号，以及 §2.1 中能精确判断的写法约定（不手写编号、泳道标签放得下、label 非空）。违反即 `[FAIL]`。
+   - `explain` 超过 200 字、流程 `name` 超过 20 字、步骤缺 `text` 只给 `[WARN]` 提醒，不阻止提交。
+2. **自动执行（推荐，一次设置）**：
+   ```powershell
+   git config core.hooksPath scripts/hooks
+   ```
+   之后每次 `git commit` 会自动：改动了 `layers.js` / `index.html` / `validate.js` 时先跑校验；检查提交信息前缀（见 §4）。
+3. **渲染检查**（需要浏览器，按需运行）：
+   ```powershell
+   npm install --no-save puppeteer
+   node scripts/check-render.js
+   ```
+   真的打开页面，逐图层、逐流程、逐步检查：页面报错、流程标签翻步时移动、泳道标签被截断为错误；标签重叠为提醒；每个图层截图到 `.render-check/`。
+4. **浏览器运行期校验**：双击打开 `index.html` 时自动执行 `validateLayers(LAYERS, NODES)`，若存在非法硬件 ID，会在控制台 `console.error` 输出详情，并在页面顶部弹出红色警告条。
 
 ---
 
@@ -105,8 +119,9 @@
 2. **渲染代码与课程数据严格分离**：
    - 追加课程内容时只改 `layers.js`，按 `<id>: <title>` 格式提交（如 `L05c: 信号`）；
    - `index.html` 的渲染代码仅能通过明确的「渲染升级」指令修改，且**必须单独提交**，以 `render:` 开头（不与课程提交混在一起），方便按需回退单个渲染功能；
-   - 文档调整以 `docs:` 开头单独提交。
-3. 每次提交前运行 `node scripts/validate.js` 确认零错误。
+   - 文档调整以 `docs:` 开头单独提交；
+   - 校验与检查脚本、git 钩子以 `tools:` 开头；跨多个图层的数据整理以 `data:` 开头。
+3. 每次提交前 `node scripts/validate.js` 必须零错误（装了钩子会自动执行）。
 4. 凡是有先后顺序的过程，都写进 `flows`，不要只用文字描述；写 `flows` 时，如果某一步能对应到副图里的某个节点，就填上 `side` 字段；涉及跨角色/跨态切换时可用 `lanes` + `lane` / `cross` 画出泳道图。
 
 ---
