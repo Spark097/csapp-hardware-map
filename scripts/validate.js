@@ -39,6 +39,17 @@ try {
 }
 
 const errors = [];
+const warnings = [];
+
+// 与 index.html 的 estimateTextWidth 保持一致：ASCII 按 0.62 字宽，其他按 1.05 字宽
+function estimateTextWidth(text, fontSize) {
+  let w = 0;
+  for (const ch of String(text)) w += /[\u0000-\u00ff]/.test(ch) ? fontSize * 0.62 : fontSize * 1.05;
+  return w;
+}
+const CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳";
+const LANE_LABEL_MAX_W = 104 - 12 - 8;   // 泳道步骤框宽度 92，左右各留 4
+const LIMITS = { explain: 200, flowName: 20 };   // 注释、箭头标签是否拥挤由 scripts/check-render.js 实测
 
 if (!Array.isArray(layers)) {
   errors.push("LAYERS 必须定义为数组（例如 const LAYERS = [];）。");
@@ -65,6 +76,16 @@ if (!Array.isArray(layers)) {
 
     if (typeof layer.title !== "string" || !layer.title.trim()) {
       errors.push(`${tag}: 缺少有效的字符串字段 title`);
+    }
+
+    if (layer.explain !== undefined) {
+      if (typeof layer.explain !== "string") {
+        errors.push(`${tag} -> explain 必须是字符串`);
+      } else {
+        if (layer.explain.length > LIMITS.explain) {
+          warnings.push(`${tag} -> explain 共 ${layer.explain.length} 字，超过 ${LIMITS.explain} 字建议上限`);
+        }
+      }
     }
 
     if (layer.highlight !== undefined) {
@@ -135,6 +156,8 @@ if (!Array.isArray(layers)) {
           }
           if (typeof flow.name !== "string" || !flow.name.trim()) {
             errors.push(`${fTag} 缺少有效的字符串字段 name`);
+          } else if (flow.name.length > LIMITS.flowName) {
+            warnings.push(`${fTag}.name「${flow.name}」${flow.name.length} 字，超过 ${LIMITS.flowName} 字（会显示在地图左上角横幅）`);
           }
           if (!Array.isArray(flow.steps) || flow.steps.length === 0) {
             errors.push(`${fTag}.steps 必须是非空数组`);
@@ -151,6 +174,20 @@ if (!Array.isArray(layers)) {
             if (!step || typeof step !== "object" || Array.isArray(step)) {
               errors.push(`${sTag} 必须是对象`);
               return;
+            }
+            if (typeof step.label !== "string" || !step.label.trim()) {
+              errors.push(`${sTag}.label 必须是非空字符串（写「主语 + 动作 + 值」，如 "A load 5"）`);
+            } else {
+              if (/^[①-⑳]/.test(step.label)) {
+                errors.push(`${sTag}.label「${step.label}」不要手写编号：页面会按顺序自动加 ①②③`);
+              }
+              const shown = `${CIRCLED[si] || si + 1} ${step.label.replace(/^[①-⑳]\s*/, "")}`;
+              if (laneCount > 0 && estimateTextWidth(shown, 9.5) > LANE_LABEL_MAX_W) {
+                errors.push(`${sTag}.label「${step.label}」在泳道图里放不下（加编号后约 ${Math.round(estimateTextWidth(shown, 9.5))}px，上限 ${LANE_LABEL_MAX_W}px），请缩短`);
+              }
+            }
+            if (typeof step.text !== "string" || !step.text.trim()) {
+              warnings.push(`${sTag} 缺少 text：「为什么」要写在 text 里`);
             }
             const hasEdge = step.from !== undefined || step.to !== undefined;
             const hasAt = step.at !== undefined;
@@ -269,10 +306,15 @@ if (!Array.isArray(layers)) {
   });
 }
 
+if (warnings.length > 0) {
+  console.warn(`[WARN] 共 ${warnings.length} 条提醒（不阻止提交）：`);
+  warnings.forEach((msg) => console.warn(`  - ${msg}`));
+}
+
 if (errors.length > 0) {
   console.error(`[FAIL] layers.js 校验未通过（共 ${errors.length} 处错误）：`);
   errors.forEach((msg) => console.error(`  - ${msg}`));
   process.exit(1);
 }
 
-console.log(`[PASS] layers.js 校验通过：共 ${layers.length} 个图层，所有硬件 ID 均符合 22 元件冻结契约。`);
+console.log(`[PASS] layers.js 校验通过：共 ${layers.length} 个图层，所有硬件 ID 均符合 22 元件冻结契约，写法约定检查无错误。`);

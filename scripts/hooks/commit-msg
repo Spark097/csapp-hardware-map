@@ -1,0 +1,12 @@
+#!/bin/sh
+# 检查提交信息前缀（见 SCHEMA.md §4）
+first_line=$(head -n 1 "$1")
+case "$first_line" in
+  Merge*|Revert*) exit 0 ;;
+esac
+if echo "$first_line" | grep -Eq '^(L[0-9]{2}[a-z]?|render|docs|tools|data): .+'; then
+  exit 0
+fi
+echo "提交信息前缀不符合约定：$first_line"
+echo "允许的前缀：Lxx: 课程图层 / render: 渲染代码 / docs: 文档 / tools: 脚本与钩子 / data: 跨图层的数据整理"
+exit 1

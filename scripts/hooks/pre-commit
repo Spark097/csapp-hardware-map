@@ -1,0 +1,8 @@
+#!/bin/sh
+# 提交前自动校验 layers.js（安装：git config core.hooksPath scripts/hooks）
+if git diff --cached --name-only | grep -q '^layers.js$\|^index.html$\|^scripts/validate.js$'; then
+  node scripts/validate.js || {
+    echo "提交已取消：请先修正上面的错误。"
+    exit 1
+  }
+fi

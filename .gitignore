@@ -1,2 +1,8 @@
 # 只读本地参考教材（不提交到 GitHub）
 CSAPP_3e_md/
+
+# 渲染检查截图与依赖
+.render-check/
+node_modules/
+package.json
+package-lock.json
