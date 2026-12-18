@@ -86,6 +86,25 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
           pos[txt] = xy;
         });
         (await countOverlaps("#layer-flow")).forEach((h) => warnings.push(`${fTag} 第 ${si + 1} 步标签重叠：${h}`));
+        // 每一步翻到时，主图上必须看得到这一步（贴在元件旁的标签，或横幅旁的说明），否则看起来像没翻页
+        const shown = await page.evaluate(() => {
+          const st = activeFlow.layer.flows[activeFlow.flowIdx].steps[activeFlow.stepIdx];
+          const want = stepDisplayLabel(st, activeFlow.stepIdx);
+          return { want, ok: [...document.querySelectorAll("#layer-flow text")].some((t) => t.textContent === want) };
+        });
+        if (!shown.ok) errors.push(`${fTag} 第 ${si + 1} 步「${shown.want}」在主图上看不到`);
+        // 流程标签压住元件名称
+        const covered = await page.evaluate(() => {
+          const nodeTexts = [...document.querySelectorAll("#layer-nodes text")].map((t) => ({ text: t.textContent, b: t.getBBox() })).filter((x) => x.b.width > 0);
+          const pills = [...document.querySelectorAll("#layer-flow rect")].map((r) => r.getBBox()).filter((b) => b.width > 0 && b.height < 40);
+          const hits = [];
+          nodeTexts.forEach((n) => pills.forEach((c) => {
+            const a = n.b;
+            if (a.x < c.x + c.width && c.x < a.x + a.width && a.y < c.y + c.height && c.y < a.y + a.height) hits.push(n.text);
+          }));
+          return [...new Set(hits)];
+        });
+        covered.forEach((t) => warnings.push(`${fTag} 第 ${si + 1} 步流程标签压住了元件文字「${t}」`));
         await page.keyboard.press("ArrowRight");
         await sleep(60);
       }
