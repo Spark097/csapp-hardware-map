@@ -37,13 +37,25 @@
 ├── layers.js           # 课程图层数据（每学完一课仅在此文件末尾追加）
 ├── SCHEMA.md           # 22 个硬件 ID 契约与图层字段规范
 ├── scripts/validate.js # 零依赖 Node 校验脚本（校验语法与硬件 ID 合法性）
-└── CSAPP 硬件底图学习档案.md  # 第 0 课硬件底图设计记录
+├── scripts/check-render.js # 无头浏览器渲染检查（逐图层、逐流程、逐步）
+├── scripts/hooks/      # git 钩子：提交前校验、检查提交信息前缀
+└── CSAPP 硬件底图学习档案.md  # 底图设计规范与每课写作流程
 ```
 
-每次追加或修改 `layers.js` 后，运行校验脚本确认零错误再提交：
+首次克隆后启用钩子（之后每次提交自动校验）：
+
+```bash
+git config core.hooksPath scripts/hooks
+```
+
+每次追加或修改 `layers.js` 后，运行校验脚本确认零错误再提交；改了 `index.html` 或任何流程，还要跑渲染检查：
 
 ```bash
 node scripts/validate.js
+npm install --no-save puppeteer   # 首次
+node scripts/check-render.js
 ```
+
+推送到默认分支 `master`。写新课前先看《CSAPP 硬件底图学习档案》第二节「每课写作流程」。
 
 字段格式与 22 个合法硬件 ID 详见 [SCHEMA.md](SCHEMA.md)。
