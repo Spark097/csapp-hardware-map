@@ -265,12 +265,14 @@ const LAYERS = [
       "cpu.core2": "另一核：自带寄存器+L1/L2，真并行",
       "mem.dram":  "堆共享；每个线程的栈各一份"
     },
-    explain: "为什么学：线程池、定时任务天生多线程，共享变量出错不报错，只会偶尔丢数或卡死。① 地基：每个核有自己的寄存器和写缓冲区，线程在自己核里算，写入也先停在自己核里。② 推论一 = count++ 的读、改、写之间有空隙，另一线程插进来就丢数：用 synchronized 或 CAS 解决。③ 推论二 = 一个核写的值不会立刻被另一核读到：用 volatile 或锁建立 happens-before。",
+    explain: "为什么学：线程池、定时任务天生多线程，共享变量出错不报错，只偶尔丢数或卡死。① 地基：线程会交错或同时跑；每个核有私有寄存器和写缓冲；单线程结果不变就可改顺序。② 推论一 = count++ 的读改写能被插进来：丢数，用 synchronized 或 CAS。③ 推论二 = 写方晚到或换序，读方被 JIT 改成只读一次：另一核读到旧值，用 volatile 或锁建立 happens-before。",
     terms: {
       "核": "CPU 芯片里一套能独立执行指令的单元：CU、PC、寄存器、ALU 加自己的 L1/L2。多核共享 L3 和内存控制器。开了超线程（SMT）的核有两套 PC 和寄存器，能同时装两个线程，但共用 ALU 和缓存。",
       "线程": "一份执行进度：PC + 寄存器值 + 栈。不是硬件。线程比核多时，OS 用上下文切换（L05a）让它们轮流上核；等 I/O 的线程不占核。",
       "竞态": "结果取决于线程执行的先后顺序。典型是读-改-写被插入，导致丢失更新。",
       "写缓冲区": "夹在寄存器和 L1d 之间的队列：核写数据时先放这里，不用等写进缓存就继续往下执行。它还不算进了缓存，所以 MESI 管不到，别的核暂时看不到这次写入。底图没有单独元件，用 寄存器→L1d 的箭头表示。",
+      "JIT": "Java 的即时编译器：把常跑的代码编译成机器码并优化。它只保证单线程结果不变，所以可能把循环里的读挪到循环外、只读一次。",
+      "指令重排": "编译器或 CPU 为了跑得快，调换没有依赖关系的读写顺序。单线程看不出区别，另一个线程却可能看到「后写的先到」。",
       "CAS": "比较并交换：'内存里还是旧值就改成新值，否则失败'，由一条不可分割的 CPU 指令完成（x86 的 lock cmpxchg）。AtomicInteger 失败就重试，属于乐观策略。",
       "内存屏障": "一条指令，要求屏障前的读写先完成、不得跨过屏障重排。volatile 写之前、volatile 读之后都会插入。",
       "happens-before": "Java 的可见性规则：A 在交接点（volatile 写、解锁、线程结束、Future 完成）之前做的事，B 在对应交接点（volatile 读、加锁、join、get）之后一定看得到。",
@@ -280,14 +282,14 @@ const LAYERS = [
       {
         name: "先看懂：「其他核心」里有什么",
         steps: [
-          { at: ["cpu.cu", "cpu.reg", "cache.l2", "cpu.core2"], label: "场景", text: "要做什么：先认清图上「核 0」虚线框和「其他核心」长条分别是什么。为什么：后面两个流程里线程 A 在核 0、线程 B 在其他核心，问题都出在两个核各有一套寄存器和缓存。②–⑦ 拆开看一个核，⑧ 回到并发", side: "地基：每核私有寄存器和写缓冲" },
+          { at: ["cpu.cu", "cpu.reg", "cache.l2", "cpu.core2"], label: "场景", text: "要做什么：先认清图上「核 0」虚线框和「其他核心」长条分别是什么。为什么：后面的流程里线程 A 在核 0、线程 B 在其他核心，问题都出在两个核各有一套寄存器和缓存。②–⑦ 拆开看一个核，⑧ 回到并发", side: "地基：每核私有寄存器和写缓冲" },
           { at: ["cpu.cu", "cpu.pc", "cpu.reg", "cpu.alu"], label: "执行部分", text: "核 0 的执行部分：CU 译码、PC 指向下一条指令、寄存器放正在算的值、ALU 做运算。线程 A 的 PC 和寄存器值此刻就装在这里" },
           { at: ["cpu.tlb", "cpu.mmu"], label: "地址翻译", text: "核 0 自己的 MMU 和 TLB，负责把线程用的虚拟地址翻译成物理地址（L06 详讲）" },
           { at: ["cache.l1i", "cache.l1d", "cache.l2"], label: "私有缓存", text: "核 0 独有的 L1i、L1d、L2。别的核看不到这里面的内容，所以才需要 MESI 协议来协调" },
-          { at: ["cpu.cu", "cpu.pc", "cpu.reg", "cpu.alu", "cpu.tlb", "cpu.mmu", "cache.l1i", "cache.l1d", "cache.l2"], label: "合起来=一个核", text: "以上 ②③④ 合起来才是一个完整的「核」，图中蓝色虚线框「核 0」框住的就是这一套" },
+          { at: ["cache.l2", "cpu.cu", "cpu.pc", "cpu.reg", "cpu.alu", "cpu.tlb", "cpu.mmu", "cache.l1i", "cache.l1d"], label: "合起来=一个核", text: "以上 ②③④ 合起来才是一个完整的「核」，图中蓝色虚线框「核 0」框住的就是这一套" },
           { at: ["cpu.core2"], label: "其他核心", text: "「其他核心 (Core 1..N)」不是另一种零件：每个核都是 ⑤ 那一整套的完整复制，有自己的 PC、寄存器、ALU、MMU/TLB、L1i、L1d、L2。底图为了省空间，把核 1 到核 N 折叠成了这一个长条，它和核 0 一样，只通过 L3 与外界汇合。8 核 CPU 就是这样的 8 套" },
           { at: ["cache.l3", "cpu.imc", "mem.dram"], label: "大家共享", text: "从 L3 往右的部分才是所有核共用的：L3、内存控制器 IMC、DRAM。线程之间共享的数据（Java 的堆）最终在这里" },
-          { at: ["cpu.reg", "cpu.core2"], label: "回到并发", text: "所以核 0 上的线程 A 和核 1 上的线程 B，各有一套寄存器和私有缓存、同时执行，只在 L3 / 内存处汇合。下面两个流程的问题都出在这个「各有一套」上", side: "地基：每核私有寄存器和写缓冲" }
+          { at: ["cpu.reg", "cpu.core2"], label: "回到并发", text: "所以核 0 上的线程 A 和核 1 上的线程 B，各有一套寄存器和私有缓存、同时执行，只在 L3 / 内存处汇合。后面流程里的问题都出在这个「各有一套」上", side: "地基：每核私有寄存器和写缓冲" }
         ]
       },
       {
@@ -301,7 +303,20 @@ const LAYERS = [
           { lane: 2, at: ["cpu.core2"], label: "B add→6", text: "B 在核 1 的寄存器里也算出 6", side: "读-改-写可被插入" },
           { lane: 0, cross: 1, from: "cpu.reg", to: "cache.l1d", label: "A store 6", text: "A 写回 6", side: "读-改-写可被插入" },
           { lane: 2, cross: 1, from: "cpu.core2", to: "cache.l3", label: "B store 6", text: "B 写回 6，覆盖了 A 的结果：加了两次，只多了 1", side: "竞态：丢失更新" },
-          { at: ["cache.l1d", "cpu.core2"], label: "修：synchronized 或 CAS", text: "这一步是修法，不是接着发生的事。synchronized：让 ②④⑥ 连续执行，B 进不来（悲观）；AtomicInteger：用 CAS 一条指令完成比较并写入，失败就重试（乐观）；volatile 无效，三步仍是三步。单核也会出这个问题：在 ② 和 ⑥ 之间被上下文切换即可", side: "修：synchronized / CAS" }
+          { at: ["cache.l1d", "cpu.core2"], label: "修：synchronized 或 CAS", text: "这一步是修法，不是接着发生的事。synchronized：让 ②④⑥ 连续执行，B 进不来（悲观）；AtomicInteger：用 CAS 一条指令完成比较并写入，失败就重试（乐观），下一个流程一步步看；volatile 无效，三步仍是三步。单核也会出这个问题：在 ② 和 ⑥ 之间被上下文切换即可", side: "修：synchronized / CAS" }
+        ]
+      },
+      {
+        name: "CAS 怎么做到不丢数",
+        lanes: ["核0 · 线程A", "共享的 count", "核1 · 线程B"],
+        steps: [
+          { at: ["cpu.reg", "cpu.core2"], label: "场景：换成 AtomicInteger 再跑", text: "要做什么：同样两个线程，把 count++ 换成 AtomicInteger 的 incrementAndGet()。期望：5 变成 7。这次确实是 7。②–⑦ 看 CAS 怎么做到", side: "修：synchronized / CAS" },
+          { lane: 1, cross: 0, from: "cache.l1d", to: "cpu.reg", label: "A 读到 5", text: "A 读到 5，打算写成 6。先记住「我读到的是 5」", side: "修：synchronized / CAS" },
+          { lane: 1, cross: 2, from: "cache.l3", to: "cpu.core2", label: "B 读到 5", text: "B 也读到 5，也打算写成 6。到这里和出 bug 时一模一样", side: "修：synchronized / CAS" },
+          { lane: 0, cross: 1, from: "cpu.reg", to: "cache.l1d", label: "A CAS 5→6", text: "A 执行 CAS：内存里还是 5 吗？是，那就写成 6。「比较 + 写入」是一条指令（x86 的 lock cmpxchg），执行时独占这条缓存行，别的核插不进来", side: "修：synchronized / CAS" },
+          { lane: 2, cross: 1, from: "cpu.core2", to: "cache.l3", label: "B CAS 失败", text: "B 也执行 CAS：内存里还是 5 吗？不是，已经是 6 了。于是什么都不写，返回失败。B 算出的 6 被丢掉，没有覆盖 A 的结果，这就是和 bug 版的区别", side: "修：synchronized / CAS" },
+          { lane: 1, cross: 2, at: ["cache.l3", "cpu.core2"], label: "B 重读 6", text: "B 失败后不放弃，重新读，这次读到 6，算出 7", side: "修：synchronized / CAS" },
+          { lane: 2, cross: 1, at: ["cpu.core2", "cache.l3"], label: "B CAS 6→7", text: "B 再 CAS：内存里还是 6，写成 7，成功。两次加法都算上了。代价：竞争激烈时会反复失败重试，白白消耗 CPU；只计数的话可以换 LongAdder 分散竞争", side: "修：synchronized / CAS" }
         ]
       },
       {
@@ -310,34 +325,61 @@ const LAYERS = [
         steps: [
           { at: ["cpu.reg", "cpu.core2"], label: "场景：A 想让 B 停下", text: "要做什么：主线程 A 想让后台线程 B 停下，B 跑 while (!stop) {}，A 过一会儿执行 stop = true。期望：B 看到 true 就退出循环。实际：B 可能永远停不下来，程序卡死。②–⑤ 看原因，⑥ 是修法", side: "地基：每核私有寄存器和写缓冲" },
           { lane: 1, cross: 2, from: "cache.l3", to: "cpu.core2", label: "B 读到 false", text: "线程 B 执行 while (!stop) {}，第一次读到 false。JIT 发现循环里没人改 stop，于是只读这一次，之后一直用寄存器里的 false", side: "读方：JIT 只读一次" },
-          { lane: 0, cross: 1, from: "cpu.reg", to: "cache.l1d", label: "A 写 true", text: "线程 A 执行 stop = true；写入先进核 0 的写缓冲区。它在 L1d 之前，还不算进缓存，所以 MESI 也看不到，稍后才进 L1d", side: "写方：写入先停在写缓冲" },
-          { lane: 1, at: ["cache.l1d", "cache.l3"], label: "写入进 L1d", text: "写入落到 L1d 后 MESI 才开始起作用：让核 1 里这一行的旧副本作废。所以缓存是一致的，问题出在缓存前面（写缓冲区）和核里面（寄存器）", side: "写方：写入先停在写缓冲" },
-          { lane: 2, at: ["cpu.core2"], label: "B 只看寄存器", text: "A 的写入早已到了缓存，但 B 不再去缓存读 stop（所以这一步和缓存之间没有箭头），一直看自己寄存器里那份 false。B 并没有停，而是在原地空转，循环永不结束", side: "可见性：B 看不到写入" },
-          { at: ["cpu.reg", "cpu.core2"], label: "修：给 stop 加 volatile", text: "这一步是修法，不是接着发生的事：回到 ② 之前，把 stop 声明为 volatile（private volatile boolean stop）。效果：写后插屏障，写缓冲先排空；读时必须真读、不许用寄存器缓存。或者读写两侧都在同一把锁里。submit→Future.get 的写法天然安全，因为 get 本身就是交接点", side: "修：volatile / 锁 / get" }
+          { lane: 0, cross: 1, from: "cpu.reg", to: "cache.l1d", label: "A 写 true", text: "线程 A 执行 stop = true；写入先进核 0 的写缓冲区。它在 L1d 之前，还不算进缓存，所以 MESI 也看不到，稍后才进 L1d", side: "写方：写入晚到或被换序" },
+          { lane: 1, at: ["cache.l1d", "cache.l3"], label: "写入进 L1d", text: "写入落到 L1d 后 MESI 才开始起作用：让核 1 里这一行的旧副本作废。所以缓存是一致的，问题出在缓存前面（写缓冲区）和核里面（寄存器）", side: "写方：写入晚到或被换序" },
+          { lane: 2, at: ["cpu.core2"], label: "B 只看寄存器", text: "A 的写入早已到了缓存，但 B 不再去缓存读 stop（所以这一步和缓存之间没有箭头），一直看自己寄存器里那份 false。B 并没有停，而是在原地空转，循环永不结束", side: "可见性：读到旧值或乱序" },
+          { at: ["cpu.reg", "cpu.core2"], label: "修：给 stop 加 volatile", text: "这一步是修法，不是接着发生的事：回到 ② 之前，把 stop 声明为 volatile（private volatile boolean stop）。效果：写后插屏障，写缓冲先排空；读时必须真读、不许用寄存器缓存。下一个流程看加了以后怎么跑。或者读写两侧都在同一把锁里；submit→Future.get 的写法天然安全，因为 get 本身就是交接点", side: "修：volatile / 锁 / get" }
+        ]
+      },
+      {
+        name: "volatile 怎么让 B 停下",
+        lanes: ["核0 · 线程A", "缓存 / 内存", "核1 · 线程B"],
+        steps: [
+          { at: ["cpu.reg", "cpu.core2"], label: "场景：stop 加了 volatile 再跑", text: "要做什么：同样的程序，只把声明改成 private volatile boolean stop。期望：A 写 true 后 B 很快退出。这次确实退出了。②–⑥ 看 volatile 改了哪两处", side: "修：volatile / 锁 / get" },
+          { lane: 1, cross: 2, from: "cache.l3", to: "cpu.core2", label: "B 读到 false", text: "B 第一轮读到 false，继续循环。因为 stop 是 volatile，JIT 不许把读挪出循环：改动一，读方每一轮都必须真的去读", side: "修：volatile / 锁 / get" },
+          { lane: 1, cross: 2, from: "cache.l3", to: "cpu.core2", label: "B 每轮都读", text: "第二轮、第三轮……B 每次都伸手去缓存读，这根箭头一直都在。对比修之前：只有第一轮有箭头", side: "修：volatile / 锁 / get" },
+          { lane: 0, cross: 1, from: "cpu.reg", to: "cache.l1d", label: "A 写 true", text: "A 执行 stop = true。改动二，写方：volatile 写之后有一道屏障，写缓冲区必须先排空，这次写入马上进 L1d", side: "修：volatile / 锁 / get" },
+          { lane: 1, at: ["cache.l1d", "cache.l3"], label: "写入进 L1d", text: "写入落到 L1d，MESI 让核 1 里这一行的旧副本作废，B 下次读会拿到新值", side: "修：volatile / 锁 / get" },
+          { lane: 1, cross: 2, at: ["cpu.core2", "cache.l3"], label: "B 读到 true", text: "B 下一轮去读，拿到 true，退出循环。两处改动缺一不可：读方每轮真读（管 JIT），写方立刻排空（管写缓冲）", side: "修：volatile / 锁 / get" }
+        ]
+      },
+      {
+        name: "重排：先写的 data 后到",
+        lanes: ["核0 · 线程A", "缓存 / 内存", "核1 · 线程B"],
+        steps: [
+          { at: ["cpu.reg", "cpu.core2"], label: "场景：A 备好 data 再通知 B", text: "要做什么：A 先写 data = 42，再写 ready = true；B 看到 ready 为 true 就去读 data。期望：B 读到 42。实际：B 可能读到 0。②–⑤ 看原因，⑥ 是修法", side: "地基：单线程结果不变就可改顺序" },
+          { lane: 0, cross: 1, from: "cpu.reg", to: "cache.l1d", label: "A 写两个值", text: "A 依次执行 data = 42、ready = true。这两条写互不依赖，单线程看先后无所谓，所以编译器或 CPU 可以调换它们", side: "写方：写入晚到或被换序" },
+          { lane: 1, at: ["cache.l1d", "cache.l3"], label: "ready 先到", text: "结果 ready = true 先进了缓存，data = 42 还停在核 0 的写缓冲区里，或者被编译器排到了后面", side: "写方：写入晚到或被换序" },
+          { lane: 1, cross: 2, from: "cache.l3", to: "cpu.core2", label: "B 读到 ready", text: "B 读到 ready = true，以为数据准备好了", side: "可见性：读到旧值或乱序" },
+          { lane: 1, cross: 2, from: "cache.l3", to: "cpu.core2", label: "B 读 data=0", text: "B 接着读 data，拿到的还是 0：ready 说准备好了，数据却还没到", side: "可见性：读到旧值或乱序" },
+          { at: ["cpu.reg", "cpu.core2"], label: "修：给 ready 加 volatile", text: "这一步是修法，不是接着发生的事：把 ready 声明为 volatile。volatile 写之前的写（data = 42）不许挪到它后面；B 读到 ready = true 之后，A 在写 ready 之前做的所有事都看得到。这就是 happens-before：data 不用加 volatile，靠 ready 这个交接点捎带过去。解锁→加锁、Future.get 也是这样的交接点", side: "修：volatile / 锁 / get" }
         ]
       }
     ],
     side: {
-      nodes: ["地基：线程交错或同时跑", "地基：每核私有寄存器和写缓冲", "读-改-写可被插入", "写方：写入先停在写缓冲", "读方：JIT 只读一次", "竞态：丢失更新", "可见性：B 看不到写入", "修：synchronized / CAS", "修：volatile / 锁 / get"],
+      nodes: ["地基：线程交错或同时跑", "地基：每核私有寄存器和写缓冲", "地基：单线程结果不变就可改顺序", "读-改-写可被插入", "写方：写入晚到或被换序", "读方：JIT 只读一次", "竞态：丢失更新", "可见性：读到旧值或乱序", "修：synchronized / CAS", "修：volatile / 锁 / get"],
       edges: [
         ["地基：线程交错或同时跑", "读-改-写可被插入", "随时可插队"],
         ["地基：每核私有寄存器和写缓冲", "读-改-写可被插入", "各算各的"],
-        ["地基：每核私有寄存器和写缓冲", "写方：写入先停在写缓冲", "写先排队"],
-        ["地基：每核私有寄存器和写缓冲", "读方：JIT 只读一次", "寄存器只归本线程"],
+        ["地基：每核私有寄存器和写缓冲", "写方：写入晚到或被换序", "写先排队"],
+        ["地基：单线程结果不变就可改顺序", "写方：写入晚到或被换序"],
+        ["地基：每核私有寄存器和写缓冲", "读方：JIT 只读一次"],
+        ["地基：单线程结果不变就可改顺序", "读方：JIT 只读一次", "读一次就够"],
         ["读-改-写可被插入", "竞态：丢失更新", "另一线程插进来"],
-        ["写方：写入先停在写缓冲", "可见性：B 看不到写入", "晚一点才可见"],
-        ["读方：JIT 只读一次", "可见性：B 看不到写入", "永远不再读"],
+        ["写方：写入晚到或被换序", "可见性：读到旧值或乱序", "晚到、乱序"],
+        ["读方：JIT 只读一次", "可见性：读到旧值或乱序", "永远不再读"],
         ["竞态：丢失更新", "修：synchronized / CAS", "互斥 或 一条指令"],
-        ["可见性：B 看不到写入", "修：volatile / 锁 / get", "内存屏障 → happens-before"]
+        ["可见性：读到旧值或乱序", "修：volatile / 锁 / get", "内存屏障 → happens-before"]
       ],
       anchors: {
         "地基：线程交错或同时跑": { name: "切换与多核", ids: ["io.timer", "cpu.core2"] },
         "地基：每核私有寄存器和写缓冲": { name: "核 0 私有", ids: ["cpu.reg", "cache.l1d"] },
+        "地基：单线程结果不变就可改顺序": { name: "译码与执行", ids: ["cpu.cu"] },
         "读-改-写可被插入": { name: "读改写", ids: ["cpu.reg", "cpu.alu", "cache.l1d"] },
-        "写方：写入先停在写缓冲": { name: "写入路径", ids: ["cpu.reg", "cache.l1d"] },
+        "写方：写入晚到或被换序": { name: "写入路径", ids: ["cpu.reg", "cache.l1d"] },
         "读方：JIT 只读一次": { name: "B 的寄存器", ids: ["cpu.core2"] },
         "竞态：丢失更新": { name: "两核同写", ids: ["cpu.core2", "cache.l3"] },
-        "可见性：B 看不到写入": { name: "另一核", ids: ["cpu.core2"] }
+        "可见性：读到旧值或乱序": { name: "另一核", ids: ["cpu.core2"] }
       }
     }
   }
