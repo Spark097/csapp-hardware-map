@@ -929,6 +929,7 @@
         "font-weight": 700,
         "text-anchor": "middle"
       }, text));
+      return chosen;
     }
 
     function pointInBox(px, py, box, pad = 6) {
@@ -1748,6 +1749,33 @@
       renderFlowsPanel(selectedLayer || null);
     }
 
+    // 每个流程的步骤标签位置只算一次（按步骤顺序互相避让），之后翻到哪一步都不再移动
+    const flowLabelLayoutCache = new Map();
+    function getFlowLabelLayout(flow) {
+      const key = flow;
+      if (flowLabelLayoutCache.has(key)) return flowLabelLayoutCache.get(key);
+      const circled = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮";
+      const placed = [CORE0_TITLE_RECT];
+      const scratch = svgEl("g");
+      const layout = (flow.steps || []).map((st, i) => {
+        const no = (st.label && circled.includes(st.label[0])) ? st.label[0] : (circled[i] || String(i + 1));
+        const text = st.label ? (st.label.startsWith(no) ? st.label : `${no} ${st.label}`) : no;
+        let ax = null, ay = null;
+        if (st.from && st.to && NODES[st.from] && NODES[st.to]) {
+          const route = computeArrowRoute(st.from, st.to, st.label || "");
+          ax = route.labelX; ay = route.labelY;
+        } else if (Array.isArray(st.at)) {
+          const n = NODES[st.at.find((id) => NODES[id])];
+          if (n) { ax = n.x + n.w / 2; ay = n.y - 16; }
+        }
+        if (ax === null) return null;
+        const c = drawLabelPill(scratch, ax, ay, text, "#000", 13, placed);
+        return { cx: c.cx, cy: c.cy, text };
+      });
+      flowLabelLayoutCache.set(key, layout);
+      return layout;
+    }
+
     function renderActiveFlow() {
       const fg = document.getElementById("layer-flow");
       const og = document.getElementById("layer-overlays");
@@ -1793,7 +1821,7 @@
       const stepNo = (st, i) => (st.label && circled.includes(st.label[0])) ? st.label[0] : (circled[i] || String(i + 1));
       const badgeCount = {};
       const badgeQueue = [];
-      const drawBadge = (cx, cy, txt, full) => badgeQueue.push({ cx, cy, txt, full });
+      const drawBadge = () => {};
 
       // 已走过的步骤保留为淡色轨迹
       for (let i = 0; i < curIdx; i++) {
@@ -1848,9 +1876,7 @@
           "stroke-width": 3.6,
           "marker-end": "url(#flow-arrow-active)"
         }));
-        if (curStep.label) {
-          drawLabelPill(activeLabelGroup, route.labelX, route.labelY, curStep.label, "#c2410c", 14, placedPills);
-        }
+
       } else if (Array.isArray(curStep.at)) {
         const validAt = curStep.at.map((id) => NODES[id]).filter(Boolean);
         validAt.forEach((n) => {
@@ -1859,20 +1885,20 @@
             class: "anchor-pulse-rect"
           }));
         });
-        if (curStep.label && validAt.length > 0) {
-          const first = validAt[0];
-          drawLabelPill(activeLabelGroup, first.x + first.w / 2, first.y - 16, curStep.label, "#c2410c", 14, placedPills);
-        }
+
       }
 
       // 编号徽章最后画：避开当前步骤标签和彼此，重叠时向右挪
       const badgeGroup = svgEl("g");
       fg.appendChild(badgeGroup);
-      // 走过的步骤显示完整标签（灰色），看图就能读出整个过程；与当前标签及彼此避让
-      badgeQueue.forEach(({ cx, cy, txt, full }) => {
-        const text = full && full.startsWith(txt) ? full : `${txt} ${full || ""}`.trim();
-        drawLabelPill(badgeGroup, cx, cy, text, "#475569", 13, placedPills);
-      });
+      // 步骤标签：位置来自固定布局；走过的灰色，当前的橙色，未到的不画
+      const layout = getFlowLabelLayout(flow);
+      for (let i = 0; i <= curIdx; i++) {
+        const L = layout[i];
+        if (!L) continue;
+        drawLabelPill(i === curIdx ? activeLabelGroup : badgeGroup, L.cx, L.cy, L.text,
+          i === curIdx ? "#c2410c" : "#475569", 13, []);
+      }
 
       // 同步高亮副图对应节点与走过的边（step 无 side 时副图保持原样）
       updateSideFlowHighlight(curStep.side || null);
