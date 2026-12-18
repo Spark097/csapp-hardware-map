@@ -312,7 +312,7 @@ const LAYERS = [
           { lane: 1, cross: 2, from: "cache.l3", to: "cpu.core2", label: "B 读到 false", text: "线程 B 执行 while (!stop) {}，第一次读到 false。JIT 发现循环里没人改 stop，于是只读这一次，之后一直用寄存器里的 false", side: "读方：JIT 只读一次" },
           { lane: 0, cross: 1, from: "cpu.reg", to: "cache.l1d", label: "A 写 true", text: "线程 A 执行 stop = true；写入先进核 0 的写缓冲区。它在 L1d 之前，还不算进缓存，所以 MESI 也看不到，稍后才进 L1d", side: "写方：写入先停在写缓冲" },
           { lane: 1, at: ["cache.l1d", "cache.l3"], label: "写入进 L1d", text: "写入落到 L1d 后 MESI 才开始起作用：让核 1 里这一行的旧副本作废。所以缓存是一致的，问题出在缓存前面（写缓冲区）和核里面（寄存器）", side: "写方：写入先停在写缓冲" },
-          { lane: 2, at: ["cpu.core2"], label: "B 不再读", text: "A 的写入早已到了缓存，但 B 和缓存之间再也没有箭头：B 一直用寄存器里的 false，循环永不结束", side: "可见性：B 看不到写入" },
+          { lane: 2, at: ["cpu.core2"], label: "B 只看寄存器", text: "A 的写入早已到了缓存，但 B 不再去缓存读 stop（所以这一步和缓存之间没有箭头），一直看自己寄存器里那份 false。B 并没有停，而是在原地空转，循环永不结束", side: "可见性：B 看不到写入" },
           { at: ["cpu.reg", "cpu.core2"], label: "修：给 stop 加 volatile", text: "这一步是修法，不是接着发生的事：回到 ② 之前，把 stop 声明为 volatile（private volatile boolean stop）。效果：写后插屏障，写缓冲先排空；读时必须真读、不许用寄存器缓存。或者读写两侧都在同一把锁里。submit→Future.get 的写法天然安全，因为 get 本身就是交接点", side: "修：volatile / 锁 / get" }
         ]
       }
