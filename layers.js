@@ -9,7 +9,7 @@
 //   notes: { "cache.l1i": "约 4 周期" },
 //   explain: "200 字以内的说明",
 //   terms: { "术语": "一两句解释" }, // 可选，右侧栏可折叠术语表 + 说明文字悬停提示
-//   flows: [{ name: "流程名", steps: [{ from: "io.timer", to: "irq.ctrl", label: "①", text: "说明", side: "副图节点名" }] }], // 可选，有先后顺序的过程写进 flows；能对应到副图节点就填 side
+//   flows: [{ name: "流程名", steps: [{ from: "io.timer", to: "irq.ctrl", label: "", text: "说明", side: "副图节点名" }] }], // 可选，有先后顺序的过程写进 flows；能对应到副图节点就填 side
 //   side: null // 或 { nodes: ["节点A", "节点B"], edges: [["节点A", "节点B", "关系"]], anchors: { "节点A": { name: "组名", ids: ["mem.dram"] } } }（兼容纯 ID 数组）
 // }
 // =========================================================================
@@ -123,15 +123,15 @@ const LAYERS = [
     flows: [{
       name: "定时器中断 → 进程切换",
       steps: [
-        { from: "cpu.cu",   to: "io.timer", label: "① 设定间隔",      text: "开机时内核设置定时器：每 4ms 响一次" },
-        { from: "io.timer", to: "irq.ctrl", label: "② 发中断",        text: "倒计时到 0。此刻 CPU 上正在运行的进程记为 A（被打断的一方）" },
-        { from: "irq.ctrl", to: "cpu.cu",   label: "③ 通知 CPU",      text: "中断编号是 32" },
-        { from: "cpu.cu",   to: "mem.dram", label: "④ 查 IDT[32]",    text: "IDTR 寄存器给出表的起始地址，加上编号找到处理程序" },
-        { from: "mem.dram", to: "cpu.pc",   label: "⑤ 跳转",          text: "PC = 时钟处理程序的地址，切到内核态" },
-        { at: ["cpu.cu"],                   label: "⑥ 判断时间片",    text: "内核记账：当前进程连续跑了多久？没超过额度 → 直接返回；超过额度且有别的进程在等 → 继续下一步，切换；没人等 → 照样返回" },
-        { from: "cpu.reg",  to: "mem.dram", label: "⑦ 保存 A 的上下文", text: "把 CPU 里属于 A 的 PC、通用寄存器、栈指针、标志寄存器复制到 A 的结构体（task_struct），因为马上就要被 B 的值覆盖" },
-        { from: "mem.dram", to: "cpu.reg",  label: "⑧ 装入 B 的上下文", text: "B 是调度器选中的下一个进程。从 B 的结构体里取出它上次被打断时保存的值，装进寄存器，返回用户态，B 接着上次停下的地方运行" },
-        { from: "cpu.cu",   to: "io.timer", label: "⑨ 重新倒计时",    text: "回到第 ② 步，循环往复" }
+        { from: "cpu.cu",   to: "io.timer", label: "设定间隔",      text: "开机时内核设置定时器：每 4ms 响一次" },
+        { from: "io.timer", to: "irq.ctrl", label: "发中断",        text: "倒计时到 0。此刻 CPU 上正在运行的进程记为 A（被打断的一方）" },
+        { from: "irq.ctrl", to: "cpu.cu",   label: "通知 CPU",      text: "中断编号是 32" },
+        { from: "cpu.cu",   to: "mem.dram", label: "查 IDT[32]",    text: "IDTR 寄存器给出表的起始地址，加上编号找到处理程序" },
+        { from: "mem.dram", to: "cpu.pc",   label: "跳转",          text: "PC = 时钟处理程序的地址，切到内核态" },
+        { at: ["cpu.cu"],                   label: "判断时间片",    text: "内核记账：当前进程连续跑了多久？没超过额度 → 直接返回；超过额度且有别的进程在等 → 继续下一步，切换；没人等 → 照样返回" },
+        { from: "cpu.reg",  to: "mem.dram", label: "保存 A 的上下文", text: "把 CPU 里属于 A 的 PC、通用寄存器、栈指针、标志寄存器复制到 A 的结构体（task_struct），因为马上就要被 B 的值覆盖" },
+        { from: "mem.dram", to: "cpu.reg",  label: "装入 B 的上下文", text: "B 是调度器选中的下一个进程。从 B 的结构体里取出它上次被打断时保存的值，装进寄存器，返回用户态，B 接着上次停下的地方运行" },
+        { from: "cpu.cu",   to: "io.timer", label: "重新倒计时",    text: "回到第 ② 步，循环往复" }
       ]
     }],
     side: {
@@ -170,15 +170,15 @@ const LAYERS = [
     flows: [{
       name: "shell 执行 ls -l",
       steps: [
-        { at: ["cpu.pc", "cpu.cu"],       label: "① fork",        text: "shell 调用 fork，通过陷阱进入内核",                side: "shell（PID 100）" },
-        { from: "cpu.reg", to: "mem.dram", label: "② 复制上下文", text: "复制寄存器、文件表；地址空间共享，写时才复制",    side: "shell（PID 100）" },
-        { at: ["cpu.reg"],                label: "③ 返回两次",    text: "同一个 PC；rax：父进程 = 子 PID，子进程 = 0",    side: "子进程 101：shell 代码" },
-        { at: ["cpu.pc"],                 label: "④ 子进程分支",  text: "子进程判断 pid==0 → 调用 execve(\"/bin/ls\")",    side: "子进程 101：shell 代码" },
-        { from: "io.ssd", to: "mem.dram", label: "⑤ exec 重建",   text: "丢掉旧地址空间，按程序文件建新的；代码按需调入", side: "子进程 101：ls 代码" },
-        { from: "mem.dram", to: "cpu.pc", label: "⑥ 跳到入口",    text: "PC = ls 的入口地址，PID 不变",                   side: "子进程 101：ls 代码" },
-        { at: ["cpu.cu"],                 label: "⑦ 父进程等待",  text: "父进程调用 waitpid 后阻塞，主动让出 CPU",        side: "子进程 101：ls 代码" },
-        { at: ["mem.dram"],               label: "⑧ exit → 僵尸", text: "ls 结束，内存释放，只留下 PID + 退出码",         side: "僵尸 101" },
-        { from: "mem.dram", to: "cpu.reg", label: "⑨ 收尸",       text: "父进程被唤醒，waitpid 取走退出码，记录删除",     side: "消失" }
+        { at: ["cpu.pc", "cpu.cu"],       label: "fork",        text: "shell 调用 fork，通过陷阱进入内核",                side: "shell（PID 100）" },
+        { from: "cpu.reg", to: "mem.dram", label: "复制上下文", text: "复制寄存器、文件表；地址空间共享，写时才复制",    side: "shell（PID 100）" },
+        { at: ["cpu.reg"],                label: "返回两次",    text: "同一个 PC；rax：父进程 = 子 PID，子进程 = 0",    side: "子进程 101：shell 代码" },
+        { at: ["cpu.pc"],                 label: "子进程分支",  text: "子进程判断 pid==0 → 调用 execve(\"/bin/ls\")",    side: "子进程 101：shell 代码" },
+        { from: "io.ssd", to: "mem.dram", label: "exec 重建",   text: "丢掉旧地址空间，按程序文件建新的；代码按需调入", side: "子进程 101：ls 代码" },
+        { from: "mem.dram", to: "cpu.pc", label: "跳到入口",    text: "PC = ls 的入口地址，PID 不变",                   side: "子进程 101：ls 代码" },
+        { at: ["cpu.cu"],                 label: "父进程等待",  text: "父进程调用 waitpid 后阻塞，主动让出 CPU",        side: "子进程 101：ls 代码" },
+        { at: ["mem.dram"],               label: "exit → 僵尸", text: "ls 结束，内存释放，只留下 PID + 退出码",         side: "僵尸 101" },
+        { from: "mem.dram", to: "cpu.reg", label: "收尸",       text: "父进程被唤醒，waitpid 取走退出码，记录删除",     side: "消失" }
       ]
     }],
     side: {
@@ -222,13 +222,13 @@ const LAYERS = [
       name: "按下 Ctrl+C → Java 程序优雅退出",
       lanes: ["键盘 / 终端", "内核", "Java 进程"],
       steps: [
-        { lane: 0, cross: 1, from: "io.periph", to: "irq.ctrl", label: "① 按下 Ctrl+C", text: "键盘产生中断" },
-        { lane: 1,           from: "irq.ctrl",  to: "cpu.cu",   label: "② 进入内核",    text: "终端驱动认出 Ctrl+C，确定当前的前台进程" },
-        { lane: 1,           from: "cpu.cu",    to: "mem.dram", label: "③ 发送信号",    text: "在 Java 进程的结构体里把 SIGINT 的待处理位置 1" },
-        { lane: 1,           at: ["cpu.cu"],                    label: "④ 检查时机",    text: "Java 进程即将返回用户态时（中断返回、系统调用返回、被调度上 CPU），内核检查待处理位" },
-        { lane: 1, cross: 2, from: "mem.dram",  to: "cpu.pc",   label: "⑤ 改写 PC",     text: "PC 改成 JVM 的信号处理函数的地址" },
-        { lane: 2,           at: ["cpu.cu"],                    label: "⑥ 执行 hook",   text: "JVM 执行 shutdown hook：关闭连接池、刷新日志" },
-        { lane: 2, cross: 1, at: ["mem.dram"],                  label: "⑦ exit",        text: "进程退出，成为僵尸，等待父进程（shell）用 waitpid 收尸" }
+        { lane: 0, cross: 1, from: "io.periph", to: "irq.ctrl", label: "按下 Ctrl+C", text: "键盘产生中断" },
+        { lane: 1,           from: "irq.ctrl",  to: "cpu.cu",   label: "进入内核",    text: "终端驱动认出 Ctrl+C，确定当前的前台进程" },
+        { lane: 1,           from: "cpu.cu",    to: "mem.dram", label: "发送信号",    text: "在 Java 进程的结构体里把 SIGINT 的待处理位置 1" },
+        { lane: 1,           at: ["cpu.cu"],                    label: "检查时机",    text: "Java 进程即将返回用户态时（中断返回、系统调用返回、被调度上 CPU），内核检查待处理位" },
+        { lane: 1, cross: 2, from: "mem.dram",  to: "cpu.pc",   label: "改写 PC",     text: "PC 改成 JVM 的信号处理函数的地址" },
+        { lane: 2,           at: ["cpu.cu"],                    label: "执行 hook",   text: "JVM 执行 shutdown hook：关闭连接池、刷新日志" },
+        { lane: 2, cross: 1, at: ["mem.dram"],                  label: "exit",        text: "进程退出，成为僵尸，等待父进程（shell）用 waitpid 收尸" }
       ]
     }],
     side: {
@@ -280,37 +280,37 @@ const LAYERS = [
       {
         name: "先看懂：「其他核心」里有什么",
         steps: [
-          { at: ["cpu.cu", "cpu.pc", "cpu.reg", "cpu.alu"], label: "① 执行部分", text: "核 0 的执行部分：CU 译码、PC 指向下一条指令、寄存器放正在算的值、ALU 做运算。线程 A 的 PC 和寄存器值此刻就装在这里" },
-          { at: ["cpu.tlb", "cpu.mmu"], label: "② 地址翻译", text: "核 0 自己的 MMU 和 TLB，负责把线程用的虚拟地址翻译成物理地址（L06 详讲）" },
-          { at: ["cache.l1i", "cache.l1d", "cache.l2"], label: "③ 私有缓存", text: "核 0 独有的 L1i、L1d、L2。别的核看不到这里面的内容，所以才需要 MESI 协议来协调" },
-          { at: ["cpu.cu", "cpu.pc", "cpu.reg", "cpu.alu", "cpu.tlb", "cpu.mmu", "cache.l1i", "cache.l1d", "cache.l2"], label: "④ 合起来=一个核", text: "以上 ①②③ 合起来才是一个完整的「核」，图中蓝色虚线框「核 0」框住的就是这一套" },
-          { at: ["cpu.core2"], label: "⑤ 其他核心", text: "「其他核心 (Core 1..N)」不是另一种零件：每个核都是 ④ 那一整套的完整复制，有自己的 PC、寄存器、ALU、MMU/TLB、L1i、L1d、L2。底图为了省空间，把核 1 到核 N 折叠成了这一个长条，它和核 0 一样，只通过 L3 与外界汇合。8 核 CPU 就是这样的 8 套" },
-          { at: ["cache.l3", "cpu.imc", "mem.dram"], label: "⑥ 大家共享", text: "从 L3 往右的部分才是所有核共用的：L3、内存控制器 IMC、DRAM。线程之间共享的数据（Java 的堆）最终在这里" },
-          { at: ["cpu.reg", "cpu.core2"], label: "⑦ 回到并发", text: "所以核 0 上的线程 A 和核 1 上的线程 B，各有一套寄存器和私有缓存、同时执行，只在 L3 / 内存处汇合。下面两个流程的问题都出在这个「各有一套」上" }
+          { at: ["cpu.cu", "cpu.pc", "cpu.reg", "cpu.alu"], label: "执行部分", text: "核 0 的执行部分：CU 译码、PC 指向下一条指令、寄存器放正在算的值、ALU 做运算。线程 A 的 PC 和寄存器值此刻就装在这里" },
+          { at: ["cpu.tlb", "cpu.mmu"], label: "地址翻译", text: "核 0 自己的 MMU 和 TLB，负责把线程用的虚拟地址翻译成物理地址（L06 详讲）" },
+          { at: ["cache.l1i", "cache.l1d", "cache.l2"], label: "私有缓存", text: "核 0 独有的 L1i、L1d、L2。别的核看不到这里面的内容，所以才需要 MESI 协议来协调" },
+          { at: ["cpu.cu", "cpu.pc", "cpu.reg", "cpu.alu", "cpu.tlb", "cpu.mmu", "cache.l1i", "cache.l1d", "cache.l2"], label: "合起来=一个核", text: "以上 ①②③ 合起来才是一个完整的「核」，图中蓝色虚线框「核 0」框住的就是这一套" },
+          { at: ["cpu.core2"], label: "其他核心", text: "「其他核心 (Core 1..N)」不是另一种零件：每个核都是 ④ 那一整套的完整复制，有自己的 PC、寄存器、ALU、MMU/TLB、L1i、L1d、L2。底图为了省空间，把核 1 到核 N 折叠成了这一个长条，它和核 0 一样，只通过 L3 与外界汇合。8 核 CPU 就是这样的 8 套" },
+          { at: ["cache.l3", "cpu.imc", "mem.dram"], label: "大家共享", text: "从 L3 往右的部分才是所有核共用的：L3、内存控制器 IMC、DRAM。线程之间共享的数据（Java 的堆）最终在这里" },
+          { at: ["cpu.reg", "cpu.core2"], label: "回到并发", text: "所以核 0 上的线程 A 和核 1 上的线程 B，各有一套寄存器和私有缓存、同时执行，只在 L3 / 内存处汇合。下面两个流程的问题都出在这个「各有一套」上" }
         ]
       },
       {
         name: "count++ 丢失更新（两个核）",
         lanes: ["核0 · 线程A", "共享的 count", "核1 · 线程B"],
         steps: [
-          { lane: 1, cross: 0, from: "cache.l1d", to: "cpu.reg", label: "① A load 5", text: "线程 A 把 count=5 读进核 0 的寄存器", side: "寄存器每线程一份" },
-          { lane: 1, cross: 2, from: "cache.l3", to: "cpu.core2", label: "② B load 5", text: "几乎同时，核 1 上的线程 B 也读到 5（A 还没写回）", side: "寄存器每线程一份" },
-          { lane: 0, at: ["cpu.alu", "cpu.reg"], label: "③ A add→6", text: "A 在自己的寄存器里算出 6，内存里仍是 5" },
-          { lane: 2, at: ["cpu.core2"], label: "④ B add→6", text: "B 在核 1 的寄存器里也算出 6" },
-          { lane: 0, cross: 1, from: "cpu.reg", to: "cache.l1d", label: "⑤ A store 6", text: "A 写回 6" },
-          { lane: 2, cross: 1, from: "cpu.core2", to: "cache.l3", label: "⑥ B store 6", text: "B 写回 6，覆盖了 A 的结果：加了两次，只多了 1", side: "竞态：丢失更新" },
-          { lane: 1, at: ["cache.l1d", "cpu.core2"], label: "⑦ 加锁或 CAS", text: "synchronized：让 ①③⑤ 连续执行，B 进不来（悲观）；AtomicInteger：用 CAS 一条指令完成比较并写入，失败就重试（乐观）；volatile 无效，三步仍是三步。单核也会出这个问题：在 ① 和 ⑤ 之间被上下文切换即可", side: "synchronized / CAS" }
+          { lane: 1, cross: 0, from: "cache.l1d", to: "cpu.reg", label: "A load 5", text: "线程 A 把 count=5 读进核 0 的寄存器", side: "寄存器每线程一份" },
+          { lane: 1, cross: 2, from: "cache.l3", to: "cpu.core2", label: "B load 5", text: "几乎同时，核 1 上的线程 B 也读到 5（A 还没写回）", side: "寄存器每线程一份" },
+          { lane: 0, at: ["cpu.alu", "cpu.reg"], label: "A add→6", text: "A 在自己的寄存器里算出 6，内存里仍是 5" },
+          { lane: 2, at: ["cpu.core2"], label: "B add→6", text: "B 在核 1 的寄存器里也算出 6" },
+          { lane: 0, cross: 1, from: "cpu.reg", to: "cache.l1d", label: "A store 6", text: "A 写回 6" },
+          { lane: 2, cross: 1, from: "cpu.core2", to: "cache.l3", label: "B store 6", text: "B 写回 6，覆盖了 A 的结果：加了两次，只多了 1", side: "竞态：丢失更新" },
+          { lane: 1, at: ["cache.l1d", "cpu.core2"], label: "加锁或 CAS", text: "synchronized：让 ①③⑤ 连续执行，B 进不来（悲观）；AtomicInteger：用 CAS 一条指令完成比较并写入，失败就重试（乐观）；volatile 无效，三步仍是三步。单核也会出这个问题：在 ① 和 ⑤ 之间被上下文切换即可", side: "synchronized / CAS" }
         ]
       },
       {
         name: "停止标志读不到（可见性）",
         lanes: ["核0 · 线程A", "缓存 / 内存", "核1 · 线程B"],
         steps: [
-          { lane: 2, at: ["cpu.core2"], label: "① B 循环读", text: "线程 B 执行 while (!stop) {}；JIT 发现循环里没人改 stop，把它只读一次、留在寄存器里", side: "写缓冲 · JIT · 重排" },
-          { lane: 0, cross: 1, from: "cpu.reg", to: "cache.l1d", label: "② A 写 true", text: "线程 A 执行 stop = true；写入先进核 0 的写缓冲区，稍后才进 L1d", side: "写缓冲 · JIT · 重排" },
-          { lane: 1, at: ["cache.l1d", "cache.l3"], label: "③ 写入进 L1d", text: "写入落到缓存后，MESI 让核 1 里这一行的旧副本作废，缓存本身是一致的" },
-          { lane: 2, at: ["cpu.core2"], label: "④ B 不退出", text: "B 根本不再读内存，一直用寄存器里的 false，循环永不结束", side: "可见性：读到旧值" },
-          { lane: 1, at: ["cpu.reg", "cpu.core2"], label: "⑤ volatile", text: "把 stop 声明为 volatile：写后插屏障，写缓冲先排空；读时必须真读、不许用寄存器缓存。或者读写两侧都在同一把锁里。submit→Future.get 的写法天然安全，因为 get 本身就是交接点", side: "volatile / 锁 / get" }
+          { lane: 2, at: ["cpu.core2"], label: "B 循环读", text: "线程 B 执行 while (!stop) {}；JIT 发现循环里没人改 stop，把它只读一次、留在寄存器里", side: "写缓冲 · JIT · 重排" },
+          { lane: 0, cross: 1, from: "cpu.reg", to: "cache.l1d", label: "A 写 true", text: "线程 A 执行 stop = true；写入先进核 0 的写缓冲区，稍后才进 L1d", side: "写缓冲 · JIT · 重排" },
+          { lane: 1, at: ["cache.l1d", "cache.l3"], label: "写入进 L1d", text: "写入落到缓存后，MESI 让核 1 里这一行的旧副本作废，缓存本身是一致的" },
+          { lane: 2, at: ["cpu.core2"], label: "B 不退出", text: "B 根本不再读内存，一直用寄存器里的 false，循环永不结束", side: "可见性：读到旧值" },
+          { lane: 1, at: ["cpu.reg", "cpu.core2"], label: "volatile", text: "把 stop 声明为 volatile：写后插屏障，写缓冲先排空；读时必须真读、不许用寄存器缓存。或者读写两侧都在同一把锁里。submit→Future.get 的写法天然安全，因为 get 本身就是交接点", side: "volatile / 锁 / get" }
         ]
       }
     ],
