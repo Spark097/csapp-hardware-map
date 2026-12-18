@@ -1869,6 +1869,14 @@
       const bannerX = isZoomCpu ? 52 : 62, bannerY = isZoomCpu ? 80 : (rulerHidden ? 44 : 22);
       fg.appendChild(svgEl("rect", { x: bannerX, y: bannerY, width: bannerW, height: 30, rx: 15, fill: "#c2410c" }));
       fg.appendChild(svgEl("text", { x: bannerX + 14, y: bannerY + 20, fill: "#fff", "font-size": 14, "font-weight": 700 }, bannerText));
+      // 场景、修法这类横跨说明步骤不贴在元件上，改在横幅右边显示，翻到这一步时主图上也看得到
+      if (Array.isArray(flow.lanes) && flow.lanes.length > 0 && !Number.isInteger(curStep.lane)) {
+        const calloutText = stepDisplayLabel(curStep, curIdx);
+        const calloutX = bannerX + bannerW + 10;
+        const calloutW = estimateTextWidth(calloutText, 14) + 28;
+        fg.appendChild(svgEl("rect", { x: calloutX, y: bannerY, width: calloutW, height: 30, rx: 15, fill: "#fff7ed", stroke: "#ea580c", "stroke-width": 2, "stroke-dasharray": "5 3" }));
+        fg.appendChild(svgEl("text", { x: calloutX + 14, y: bannerY + 20, fill: "#7c2d12", "font-size": 14, "font-weight": 700 }, calloutText));
+      }
 
       // 已走过的步骤保留为淡色轨迹
       for (let i = 0; i < curIdx; i++) {
