@@ -230,6 +230,8 @@
     .node-id { font-size: 10px; fill: #6e685c; pointer-events: none; text-anchor: middle; font-family: monospace; }
     .zone-box { fill: rgba(235, 230, 219, 0.45); stroke: #c7bfb0; stroke-dasharray: 5 4; stroke-width: 1.5; }
     .zone-title { font-size: 12px; font-weight: 600; fill: #6b655c; }
+    .core-box { fill: rgba(82, 120, 168, 0.05); stroke: #5278a8; stroke-dasharray: 7 4; stroke-width: 1.6; }
+    .core-title { font-size: 12.5px; font-weight: 700; fill: #3b6998; }
     .wire { stroke: #b5afa3; stroke-width: 1.8; fill: none; }
     .note-badge { font-size: 11px; font-weight: 700; }
     #terms-box {
@@ -496,7 +498,7 @@
       "cpu.reg":    { x: 270,  y: 240, w: 150, h: 66, label: "寄存器组 GPR", group: "cpu" },
       "cpu.tlb":    { x: 90,   y: 335, w: 150, h: 66, label: "TLB 地址快表", group: "cpu" },
       "cpu.mmu":    { x: 270,  y: 335, w: 150, h: 66, label: "MMU 内存管理", group: "cpu" },
-      "cpu.core2":  { x: 90,   y: 430, w: 330, h: 56, label: "其他核心 (Core 1..N)", group: "cpu" },
+      "cpu.core2":  { x: 90,   y: 430, w: 695, h: 56, label: "其他核心 Core 1..N（每个 = 上方「核 0」整套的复制）", group: "cpu" },
 
       // 片上高速缓存与内存控制器
       "cache.l1i":  { x: 475,  y: 145, w: 145, h: 90, label: "L1i 指令缓存", group: "cache" },
@@ -695,6 +697,14 @@
       ["irq.ctrl", "cpu.cu"]
     ];
 
+    // 核 0 框与其标题（标题区域登记为标签避让区，避免图层注释压字）
+    const CORE0_BOX = { x: 76, y: 124, w: 724, h: 292 };
+    const CORE0_TITLE = "核 0（Core 0）";
+    const CORE0_TITLE_RECT = { x: CORE0_BOX.x + CORE0_BOX.w - 12 - 100, y: CORE0_BOX.y + CORE0_BOX.h - 26, w: 100, h: 20 };
+
+    // 其他核心 → L3：走 L2 与 L3 之间的竖直走廊，不斜穿核 0 框
+    const CORE2_L3_WIRE = "M 785 458 H 810 V 330 H 825";
+
     const IO_BUS_DROPS = ["io.bridge", "io.dma", "io.nic", "io.periph", "io.ssd"];
 
     const activeLayers = new Set();
@@ -737,6 +747,10 @@
       g.appendChild(svgEl("rect", { x: 60, y: 85, width: 1065, height: 430, rx: 12, class: "zone-box" }));
       g.appendChild(svgEl("text", { x: 78, y: 112, class: "zone-title" }, "CPU 处理器封装（Core + 片上缓存 + IMC）"));
 
+      // 核 0 框：一个核 = 执行单元 + 地址翻译 + 私有 L1/L2
+      g.appendChild(svgEl("rect", { x: CORE0_BOX.x, y: CORE0_BOX.y, width: CORE0_BOX.w, height: CORE0_BOX.h, rx: 10, class: "core-box" }));
+      g.appendChild(svgEl("text", { x: CORE0_BOX.x + CORE0_BOX.w - 12, y: CORE0_BOX.y + CORE0_BOX.h - 10, class: "core-title", "text-anchor": "end" }, CORE0_TITLE));
+
       // I/O 与中断区域框
       g.appendChild(svgEl("rect", { x: 60, y: 540, width: 1480, height: 330, rx: 12, class: "zone-box" }));
       g.appendChild(svgEl("text", { x: 78, y: 565, class: "zone-title" }, "中断控制与 I/O 子系统（PCIe 总线并行挂接）"));
@@ -752,6 +766,7 @@
         const p2 = getEdgePoint(nb, na);
         g.appendChild(svgEl("line", { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, class: "wire" }));
       });
+      g.appendChild(svgEl("path", { d: CORE2_L3_WIRE, fill: "none", class: "wire" }));
       const bus = NODES["io.bus"];
       IO_BUS_DROPS.forEach((id) => {
         const n = NODES[id];
@@ -986,7 +1001,7 @@
       const arrowGroup = svgEl("g");
       const labelGroup = svgEl("g");
       og.append(arrowGroup, labelGroup);
-      const placedPills = [];
+      const placedPills = [CORE0_TITLE_RECT];
 
       LAYERS.forEach((layer, idx) => {
         if (!activeLayers.has(layer.id)) return;
@@ -1630,7 +1645,7 @@
       const activeArrowGroup = svgEl("g");
       const activeLabelGroup = svgEl("g");
       fg.append(pastGroup, activeArrowGroup, activeLabelGroup);
-      const placedPills = [];
+      const placedPills = [CORE0_TITLE_RECT];
 
       // 已走过的步骤保留为淡色轨迹
       for (let i = 0; i < curIdx; i++) {
