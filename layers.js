@@ -310,7 +310,7 @@ const LAYERS = [
           { lane: 0, cross: 1, from: "cpu.reg", to: "cache.l1d", label: "② A 写 true", text: "线程 A 执行 stop = true；写入先进核 0 的写缓冲区，稍后才进 L1d", side: "写缓冲 · JIT · 重排" },
           { lane: 1, at: ["cache.l1d", "cache.l3"], label: "③ 写入进 L1d", text: "写入落到缓存后，MESI 让核 1 里这一行的旧副本作废，缓存本身是一致的" },
           { lane: 2, at: ["cpu.core2"], label: "④ B 不退出", text: "B 根本不再读内存，一直用寄存器里的 false，循环永不结束", side: "可见性：读到旧值" },
-          { lane: 1, at: ["cpu.reg", "cpu.core2"], label: "⑤ 改 volatile", text: "把 stop 声明为 volatile：写后插屏障，写缓冲先排空；读时必须真读、不许用寄存器缓存。或者读写两侧都在同一把锁里。submit→Future.get 的写法天然安全，因为 get 本身就是交接点", side: "volatile / 锁 / get" }
+          { lane: 1, at: ["cpu.reg", "cpu.core2"], label: "⑤ volatile", text: "把 stop 声明为 volatile：写后插屏障，写缓冲先排空；读时必须真读、不许用寄存器缓存。或者读写两侧都在同一把锁里。submit→Future.get 的写法天然安全，因为 get 本身就是交接点", side: "volatile / 锁 / get" }
         ]
       }
     ],
