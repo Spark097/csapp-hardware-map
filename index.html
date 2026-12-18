@@ -872,6 +872,14 @@
       }
     }
 
+    // 步骤编号由页面按顺序自动生成；label 里手写的 ①② 会被去掉，避免编号写错
+    const CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳";
+    function stepDisplayLabel(st, i) {
+      const no = CIRCLED[i] || String(i + 1);
+      const body = String((st && st.label) || "").replace(/^[①-⑳]\s*/, "").trim();
+      return body ? `${no} ${body}` : no;
+    }
+
     function estimateTextWidth(text, fontSize) {
       let w = 0;
       for (const ch of String(text)) {
@@ -1084,7 +1092,11 @@
       // 无关元件变淡：只突出当前图层高亮的元件；存储层次标尺只在无图层或 L04 时显示
       const focusIds = new Set();
       LAYERS.forEach((layer) => {
-        if (activeLayers.has(layer.id)) (layer.highlight || []).forEach((h) => focusIds.add(h));
+        if (!activeLayers.has(layer.id)) return;
+        // 亮着的元件 = highlight ∪ notes 的元件 ∪ arrows 两端（不必在 highlight 里重复列出）
+        (layer.highlight || []).forEach((h) => focusIds.add(h));
+        Object.keys(layer.notes || {}).forEach((h) => focusIds.add(h));
+        (layer.arrows || []).forEach(([a, b]) => { focusIds.add(a); focusIds.add(b); });
       });
       applyNodeFocus(focusIds);
       const rulerEl = document.getElementById("storage-ruler");
@@ -1719,7 +1731,8 @@
 
         const sg = svgEl("g", { class: `lane-step ${state}`, "data-step": si, "data-lane": laneIdx });
         sg.appendChild(svgEl("rect", { x: bx, y: by, width: boxW, height: boxH, rx: 4 }));
-        const shortLabel = (st.label || `步骤 ${si + 1}`).slice(0, 10);
+        let shortLabel = stepDisplayLabel(st, si);
+        while (shortLabel.length > 2 && estimateTextWidth(shortLabel, 9.5) > boxW - 8) shortLabel = shortLabel.slice(0, -2) + "…";
         sg.appendChild(svgEl("text", {
           x: bx + boxW / 2, y: cy + 3.5, "font-size": 9.5, "text-anchor": "middle"
         }, shortLabel));
@@ -1754,12 +1767,10 @@
     function getFlowLabelLayout(flow) {
       const key = flow;
       if (flowLabelLayoutCache.has(key)) return flowLabelLayoutCache.get(key);
-      const circled = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮";
       const placed = [CORE0_TITLE_RECT];
       const scratch = svgEl("g");
       const layout = (flow.steps || []).map((st, i) => {
-        const no = (st.label && circled.includes(st.label[0])) ? st.label[0] : (circled[i] || String(i + 1));
-        const text = st.label ? (st.label.startsWith(no) ? st.label : `${no} ${st.label}`) : no;
+        const text = stepDisplayLabel(st, i);
         let ax = null, ay = null;
         if (st.from && st.to && NODES[st.from] && NODES[st.to]) {
           const route = computeArrowRoute(st.from, st.to, st.label || "");
@@ -1816,19 +1827,11 @@
       fg.appendChild(svgEl("rect", { x: bannerX, y: bannerY, width: bannerW, height: 30, rx: 15, fill: "#c2410c" }));
       fg.appendChild(svgEl("text", { x: bannerX + 14, y: bannerY + 20, fill: "#fff", "font-size": 14, "font-weight": 700 }, bannerText));
 
-      // 已走过步骤的编号徽章：箭头步骤放在箭头中点，原地步骤放在元件右上角（同一元件多个时往左排）
-      const circled = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮";
-      const stepNo = (st, i) => (st.label && circled.includes(st.label[0])) ? st.label[0] : (circled[i] || String(i + 1));
-      const badgeCount = {};
-      const badgeQueue = [];
-      const drawBadge = () => {};
-
       // 已走过的步骤保留为淡色轨迹
       for (let i = 0; i < curIdx; i++) {
         const st = steps[i];
         if (st.from && st.to && NODES[st.from] && NODES[st.to]) {
           const route = computeArrowRoute(st.from, st.to, "");
-          drawBadge(route.labelX, route.labelY, stepNo(st, i), st.label);
           pastGroup.appendChild(svgEl("path", {
             d: route.d,
             fill: "none",
@@ -1850,12 +1853,6 @@
               "pointer-events": "none"
             }));
           });
-          const firstId = st.at.find((id) => NODES[id]);
-          if (firstId) {
-            const n = NODES[firstId];
-            const k = badgeCount[firstId] = (badgeCount[firstId] || 0) + 1;
-            drawBadge(n.x + n.w / 2, n.y - 14, stepNo(st, i), st.label);
-          }
         }
       }
 
@@ -1907,7 +1904,7 @@
 
       // 更新右侧栏播放器内容
       player.style.display = "flex";
-      document.getElementById("flow-step-label").textContent = curStep.label || `步骤 ${curIdx + 1}`;
+      document.getElementById("flow-step-label").textContent = stepDisplayLabel(curStep, curIdx);
       document.getElementById("flow-step-counter").textContent = `${curIdx + 1} / ${steps.length}`;
       document.getElementById("flow-step-text").textContent = curStep.text || "";
       document.getElementById("btn-flow-prev").disabled = curIdx <= 0;
