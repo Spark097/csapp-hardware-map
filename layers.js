@@ -262,7 +262,7 @@ const LAYERS = [
       "cpu.alu":   "add 只改寄存器，不改内存",
       "cache.l1d": "每核独有；写入先排进写缓冲区",
       "cache.l3":  "多核共享",
-      "cpu.core2": "= 左边 CU…L2 整套的复制，折叠成一框",
+      "cpu.core2": "另一核：真并行跑另一线程",
       "mem.dram":  "堆共享；每个线程的栈各一份"
     },
     explain: "核 = 一套 CU+PC+寄存器+ALU+L1/L2，一刻只跑一个线程；线程 = 一份执行进度（PC+寄存器+栈）。count++ 是 load→add→store 三条指令，寄存器线程私有，中间被切换或被另一核插入就丢失更新：用 synchronized 互斥或 CAS 解决。写缓冲区、JIT 寄存器缓存、指令重排让另一核读到旧值：volatile 和锁插内存屏障，建立 happens-before。",
@@ -283,8 +283,8 @@ const LAYERS = [
           { at: ["cpu.cu", "cpu.pc", "cpu.reg", "cpu.alu"], label: "① 执行部分", text: "核 0 的执行部分：CU 译码、PC 指向下一条指令、寄存器放正在算的值、ALU 做运算。线程 A 的 PC 和寄存器值此刻就装在这里" },
           { at: ["cpu.tlb", "cpu.mmu"], label: "② 地址翻译", text: "核 0 自己的 MMU 和 TLB，负责把线程用的虚拟地址翻译成物理地址（L06 详讲）" },
           { at: ["cache.l1i", "cache.l1d", "cache.l2"], label: "③ 私有缓存", text: "核 0 独有的 L1i、L1d、L2。别的核看不到这里面的内容，所以才需要 MESI 协议来协调" },
-          { at: ["cpu.cu", "cpu.pc", "cpu.reg", "cpu.alu", "cpu.tlb", "cpu.mmu", "cache.l1i", "cache.l1d", "cache.l2"], label: "④ 合起来=一个核", text: "以上 ①②③ 合起来才是一个完整的「核」，图中左边这一大块画的就是核 0" },
-          { at: ["cpu.core2"], label: "⑤ 其他核心", text: "「其他核心 (Core 1..N)」不是另一种零件：每个核都是 ④ 那一整套的完整复制，有自己的 PC、寄存器、ALU、MMU/TLB、L1i、L1d、L2。底图为了省空间，把核 1 到核 N 折叠成了这一个框。8 核 CPU 就是这样的 8 套" },
+          { at: ["cpu.cu", "cpu.pc", "cpu.reg", "cpu.alu", "cpu.tlb", "cpu.mmu", "cache.l1i", "cache.l1d", "cache.l2"], label: "④ 合起来=一个核", text: "以上 ①②③ 合起来才是一个完整的「核」，图中蓝色虚线框「核 0」框住的就是这一套" },
+          { at: ["cpu.core2"], label: "⑤ 其他核心", text: "「其他核心 (Core 1..N)」不是另一种零件：每个核都是 ④ 那一整套的完整复制，有自己的 PC、寄存器、ALU、MMU/TLB、L1i、L1d、L2。底图为了省空间，把核 1 到核 N 折叠成了这一个长条，它和核 0 一样，只通过 L3 与外界汇合。8 核 CPU 就是这样的 8 套" },
           { at: ["cache.l3", "cpu.imc", "mem.dram"], label: "⑥ 大家共享", text: "从 L3 往右的部分才是所有核共用的：L3、内存控制器 IMC、DRAM。线程之间共享的数据（Java 的堆）最终在这里" },
           { at: ["cpu.reg", "cpu.core2"], label: "⑦ 回到并发", text: "所以核 0 上的线程 A 和核 1 上的线程 B，各有一套寄存器和私有缓存、同时执行，只在 L3 / 内存处汇合。下面两个流程的问题都出在这个「各有一套」上" }
         ]
