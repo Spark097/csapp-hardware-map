@@ -182,8 +182,10 @@ if (!Array.isArray(layers)) {
                 errors.push(`${sTag}.label「${step.label}」不要手写编号：页面会按顺序自动加 ①②③`);
               }
               const shown = `${CIRCLED[si] || si + 1} ${step.label.replace(/^[①-⑳]\s*/, "")}`;
-              if (laneCount > 0 && estimateTextWidth(shown, 9.5) > LANE_LABEL_MAX_W) {
-                errors.push(`${sTag}.label「${step.label}」在泳道图里放不下（加编号后约 ${Math.round(estimateTextWidth(shown, 9.5))}px，上限 ${LANE_LABEL_MAX_W}px），请缩短`);
+              // 不填 lane 的步骤（场景、修法）画成横跨所有泳道的说明行，宽度按泳道总宽算
+              const maxW = Number.isInteger(step.lane) ? LANE_LABEL_MAX_W : laneCount * 104 - 12 - 8;
+              if (laneCount > 0 && estimateTextWidth(shown, 9.5) > maxW) {
+                errors.push(`${sTag}.label「${step.label}」在泳道图里放不下（加编号后约 ${Math.round(estimateTextWidth(shown, 9.5))}px，上限 ${maxW}px），请缩短`);
               }
             }
             if (typeof step.text !== "string" || !step.text.trim()) {
