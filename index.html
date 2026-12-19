@@ -337,6 +337,9 @@
       justify-content: space-between;
       align-items: center;
     }
+    .flow-group { font-size: 11px; color: #8a8377; margin: 8px 2px 2px; letter-spacing: 0.5px; }
+    .flow-group:first-child { margin-top: 0; }
+    .flow-hint { display: block; font-size: 11px; font-weight: 400; color: #8a8377; margin-top: 1px; }
     .flow-row {
       display: flex;
       align-items: center;
@@ -374,7 +377,6 @@
     .flow-btn.primary { background: #ea580c; border-color: #ea580c; color: #ffffff; }
     .flow-btn.primary:hover:not(:disabled) { background: #c2410c; }
     .flow-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-    .lane-step.span-all rect { stroke-dasharray: 4 3; }
     #flow-player {
       display: none;
       border-top: 1px solid #e6e0d4;
@@ -420,17 +422,17 @@
     }
     .lane-svg { width: 100%; height: auto; display: block; }
     .lane-step { cursor: pointer; }
-    .lane-step rect { transition: fill 0.12s, stroke 0.12s; }
-    .lane-step.upcoming rect { fill: #f8f6f1; stroke: #d6d0c4; stroke-width: 1.2; }
-    .lane-step.upcoming text { fill: #787166; }
-    .lane-step.done rect { fill: #fff7ed; stroke: #fdba74; stroke-width: 1.4; }
-    .lane-step.done text { fill: #9a3412; }
-    .lane-step.current rect { fill: #ffedd5; stroke: #ea580c; stroke-width: 2.2; }
-    .lane-step.current text { fill: #7c2d12; font-weight: 700; }
-    .lane-cross { fill: none; transition: stroke 0.12s; }
-    .lane-cross.upcoming { stroke: #cbd5e1; stroke-width: 1.3; stroke-dasharray: 3 3; }
-    .lane-cross.done { stroke: #fb923c; stroke-width: 1.8; }
-    .lane-cross.current { stroke: #ea580c; stroke-width: 2.4; }
+    .lane-head { font-size: 10px; font-weight: 700; fill: #57534a; }
+    .lane-life { stroke: #e5e0d6; stroke-width: 1.2; }
+    .lane-label { font-size: 9.5px; }
+    .lane-step.done .lane-label { fill: #8a8377; }
+    .lane-step.done .lane-arrow { stroke: #a8a093; stroke-width: 1.4; }
+    .lane-step.done .lane-dot { fill: #a8a093; }
+    .lane-step.current .lane-label { fill: #9a3412; font-weight: 700; }
+    .lane-step.current .lane-arrow { stroke: #ea580c; stroke-width: 2.2; }
+    .lane-step.current .lane-dot { fill: #ea580c; }
+    .side-mini svg { max-width: 100%; margin: 0 auto; display: block; }
+    .side-mini { margin-top: 8px; border: 1px solid #e5e0d6; border-radius: 8px; padding: 6px 8px; background: #fdfcfa; }
   </style>
 </head>
 <body>
@@ -523,6 +525,7 @@
       const node = document.getElementById(el);
       // 播放流程时副图被借到播放器里，副图标签页暂时没有内容
       if (name === "side" && node && !node.closest('[data-pane="side"]')) return false;
+      if (name === "side" && !SHOW_SIDE_TAB) return false;
       return node && getComputedStyle(node).display !== "none" && node.textContent.trim() !== "";
     }
     function updateDetailTabs() {
@@ -1323,10 +1326,14 @@
       }, tipText));
     }
 
-    function renderSideDiagram(side) {
-      const box = document.getElementById("side-diagram");
-      clearAnchorHighlight();
-      currentSideData = side || null;
+    // opts.mini：播放时的小推导图，只展示、不联动；opts.box：画到哪个容器
+    function renderSideDiagram(side, opts = {}) {
+      const mini = Boolean(opts.mini);
+      const box = opts.box || document.getElementById("side-diagram");
+      if (!mini) {
+        clearAnchorHighlight();
+        currentSideData = side || null;
+      }
       if (!side || !Array.isArray(side.nodes) || side.nodes.length === 0) {
         box.style.display = "none";
         box.innerHTML = "";
@@ -1338,11 +1345,11 @@
 
       const nodes = side.nodes;
       const edges = Array.isArray(side.edges) ? side.edges : [];
-      const anchors = (side.anchors && typeof side.anchors === "object") ? side.anchors : {};
+      const anchors = (!mini && side.anchors && typeof side.anchors === "object") ? side.anchors : {};
 
       const header = document.createElement("div");
       header.className = "side-header";
-      header.innerHTML = '<span>抽象副图与硬件锚点</span><span style="color:#0369a1;">悬停/点击蓝框联动底图</span>';
+      header.innerHTML = mini ? '<span>推导到这一步</span>' : '<span>抽象副图与硬件锚点</span><span style="color:#0369a1;">悬停/点击蓝框联动底图</span>';
       box.appendChild(header);
 
       // 轻量分层自动排版（按入度/边方向逐层排列，避免环路死循环）
@@ -1665,7 +1672,43 @@
     }
 
     let activeFlow = null; // { layer, flowIdx, stepIdx }
+    // 播放流程时的显示开关：只看主图 + 步骤文字，减少同时要看的东西
+    const SHOW_LANES = true;            // 泳道图（时序图画法，只画到当前步）
+    const SHOW_SIDE_IN_PLAYER = false;  // 播放时在下方显示小推导图（只画走过的节点）
+    const SHOW_SIDE_TAB = false;        // 「副图」标签页（推导图）；数据保留在 layers.js，改开关即可恢复
 
+    // 播放时的小推导图：只画这个流程到当前这一步为止走过的节点，逐步长出来
+    function renderSideMini(layer, flow, curIdx) {
+      const slot = document.getElementById("flow-side-slot");
+      if (!slot) return;
+      slot.innerHTML = "";
+      const side = layer && layer.side;
+      const steps = (flow && flow.steps) || [];
+      const names = [];
+      for (let i = 0; i <= curIdx && i < steps.length; i++) {
+        const n = steps[i] && steps[i].side;
+        if (n && side && side.nodes.includes(n) && !names.includes(n)) names.push(n);
+      }
+      if (!side || names.length === 0) return;
+      const ordered = side.nodes.filter((n) => names.includes(n));
+      const sub = {
+        nodes: ordered,
+        edges: (side.edges || []).filter(([f, t]) => ordered.includes(f) && ordered.includes(t)).map(([f, t]) => [f, t])
+      };
+      const box = document.createElement("div");
+      box.className = "side-mini";
+      slot.appendChild(box);
+      renderSideDiagram(sub, { box, mini: true });
+      // 节点少时按原始大小画，不放大；节点多时才缩小到栏宽
+      const msvg = box.querySelector("svg");
+      if (msvg && msvg.viewBox && msvg.viewBox.baseVal) msvg.style.width = `${msvg.viewBox.baseVal.width}px`;
+      const cur = steps[curIdx] && steps[curIdx].side;
+      box.querySelectorAll(".side-node").forEach((el) => {
+        el.classList.add(el.getAttribute("data-node") === cur ? "flow-current" : "flow-visited");
+      });
+    }
+
+    // 泳道图（时序图画法）：只画走到当前这一步为止的步骤；跨栏一根箭头，栏内一个点；场景、修法不进图
     function renderFlowLanes(flow, curIdx) {
       const wrap = document.getElementById("flow-lanes-wrap");
       if (!wrap) return;
@@ -1676,104 +1719,55 @@
         wrap.innerHTML = "";
         return;
       }
-
       wrap.style.display = "block";
       wrap.innerHTML = "";
 
-      const colW = 104;
-      const padX = 8;
-      const headerH = 26;
-      const rowH = 32;
-      const padBottom = 10;
-      const svgW = padX * 2 + lanes.length * colW;
-      const svgH = headerH + steps.length * rowH + padBottom;
-
-      const svg = svgEl("svg", {
-        class: "lane-svg",
-        viewBox: `0 0 ${svgW} ${svgH}`,
-        xmlns: "http://www.w3.org/2000/svg"
+      const shown = [];
+      steps.forEach((st, si) => {
+        if (si <= curIdx && Number.isInteger(st.lane) && st.lane >= 0 && st.lane < lanes.length) shown.push([st, si]);
       });
 
+      const colW = 104, padX = 8, headerH = 22, rowH = 28, padBottom = 8;
+      const svgW = padX * 2 + lanes.length * colW;
+      const svgH = headerH + Math.max(1, shown.length) * rowH + padBottom;
+      const cxOf = (li) => padX + li * colW + colW / 2;
+      const svg = svgEl("svg", { class: "lane-svg", viewBox: `0 0 ${svgW} ${svgH}`, xmlns: "http://www.w3.org/2000/svg" });
       const defs = svgEl("defs");
-      [
-        ["lane-arr-upcoming", "#cbd5e1"],
-        ["lane-arr-done", "#fb923c"],
-        ["lane-arr-current", "#ea580c"]
-      ].forEach(([id, fill]) => {
-        const m = svgEl("marker", {
-          id, viewBox: "0 0 10 10",
-          refX: 8, refY: 5, markerWidth: 5, markerHeight: 5, orient: "auto-start-reverse"
-        });
+      [["lane-arr-done", "#a8a093"], ["lane-arr-current", "#ea580c"]].forEach(([id, fill]) => {
+        const m = svgEl("marker", { id, viewBox: "0 0 10 10", refX: 8, refY: 5, markerWidth: 6, markerHeight: 6, orient: "auto-start-reverse" });
         m.appendChild(svgEl("path", { d: "M 0 1 L 10 5 L 0 9 z", fill }));
         defs.appendChild(m);
       });
       svg.appendChild(defs);
 
-      // 泳道背景列、标题与竖向生命线
       lanes.forEach((laneName, li) => {
-        const x = padX + li * colW;
-        const cx = x + colW / 2;
-        if (li % 2 === 1) {
-          svg.appendChild(svgEl("rect", {
-            x, y: 0, width: colW, height: svgH,
-            fill: "#f8f6f1", opacity: 0.7
-          }));
-        }
-        svg.appendChild(svgEl("rect", {
-          x: x + 2, y: 2, width: colW - 4, height: headerH - 4, rx: 4,
-          fill: "#f3f0e8", stroke: "#ddd6c8", "stroke-width": 1
-        }));
-        svg.appendChild(svgEl("text", {
-          x: cx, y: 17, fill: "#47433c", "font-size": 10, "font-weight": 700, "text-anchor": "middle"
-        }, laneName));
-        svg.appendChild(svgEl("line", {
-          x1: cx, y1: headerH, x2: cx, y2: svgH - 4,
-          stroke: "#e2dcd0", "stroke-width": 1.2, "stroke-dasharray": "3 3"
-        }));
+        svg.appendChild(svgEl("text", { x: cxOf(li), y: 14, class: "lane-head", "text-anchor": "middle" }, laneName));
+        svg.appendChild(svgEl("line", { x1: cxOf(li), y1: headerH, x2: cxOf(li), y2: svgH - 2, class: "lane-life" }));
       });
 
-      // 逐行绘制步骤块与 cross 跨泳道箭头
-      steps.forEach((st, si) => {
-        // 不填 lane 的步骤（场景、修法）不属于任何泳道：画成横跨所有泳道的说明行
-        const spanAll = !Number.isInteger(st.lane);
-        const laneIdx = !spanAll && st.lane >= 0 && st.lane < lanes.length ? st.lane : 0;
-        const state = si === curIdx ? "current" : (si < curIdx ? "done" : "upcoming");
-        const boxW = spanAll ? lanes.length * colW - 12 : colW - 12;
-        const boxH = 22;
-        const bx = spanAll ? padX + 6 : padX + laneIdx * colW + 6;
-        const by = headerH + si * rowH + (rowH - boxH) / 2;
-        const cy = by + boxH / 2;
-
-        // 跨泳道箭头（lane -> cross）
-        if (!spanAll && Number.isInteger(st.cross) && st.cross >= 0 && st.cross < lanes.length && st.cross !== laneIdx) {
-          const goingRight = st.cross > laneIdx;
-          const x1 = goingRight ? bx + boxW : bx;
-          const targetCx = padX + st.cross * colW + colW / 2;
-          svg.appendChild(svgEl("line", {
-            x1, y1: cy, x2: targetCx, y2: cy,
-            class: `lane-cross ${state}`,
-            "data-step": si,
-            "data-from-lane": laneIdx,
-            "data-to-lane": st.cross,
-            "marker-end": `url(#lane-arr-${state})`
-          }));
+      shown.forEach(([st, si], row) => {
+        const state = si === curIdx ? "current" : "done";
+        const y = headerH + row * rowH + rowH - 8;
+        const g = svgEl("g", { class: `lane-step ${state}`, "data-step": si });
+        const from = cxOf(st.lane);
+        const label = stepDisplayLabel(st, si);
+        if (Number.isInteger(st.cross) && st.cross !== st.lane && st.cross >= 0 && st.cross < lanes.length) {
+          const to = cxOf(st.cross);
+          const dir = to > from ? 1 : -1;
+          g.appendChild(svgEl("line", { x1: from + dir * 3, y1: y, x2: to - dir * 4, y2: y, class: "lane-arrow", "marker-end": `url(#lane-arr-${state})` }));
+          g.appendChild(svgEl("text", { x: (from + to) / 2, y: y - 5, "text-anchor": "middle", class: "lane-label" }, label));
+        } else {
+          g.appendChild(svgEl("circle", { cx: from, cy: y, r: 3.5, class: "lane-dot" }));
+          const leftSide = st.lane === lanes.length - 1;
+          g.appendChild(svgEl("text", { x: from + (leftSide ? -8 : 8), y: y + 3.5, "text-anchor": leftSide ? "end" : "start", class: "lane-label" }, label));
         }
-
-        const sg = svgEl("g", { class: `lane-step ${state}${spanAll ? " span-all" : ""}`, "data-step": si, "data-lane": spanAll ? "all" : laneIdx });
-        sg.appendChild(svgEl("rect", { x: bx, y: by, width: boxW, height: boxH, rx: 4 }));
-        let shortLabel = stepDisplayLabel(st, si);
-        while (shortLabel.length > 2 && estimateTextWidth(shortLabel, 9.5) > boxW - 8) shortLabel = shortLabel.slice(0, -2) + "…";
-        sg.appendChild(svgEl("text", {
-          x: bx + boxW / 2, y: cy + 3.5, "font-size": 9.5, "text-anchor": "middle"
-        }, shortLabel));
-        sg.addEventListener("click", () => {
+        g.addEventListener("click", () => {
           if (!activeFlow) return;
           activeFlow.stepIdx = si;
           renderActiveFlow();
         });
-        svg.appendChild(sg);
+        svg.appendChild(g);
       });
-
       wrap.appendChild(svg);
     }
 
@@ -1789,6 +1783,10 @@
 
     function stopFlow() {
       activeFlow = null;
+      const sideSlot = document.getElementById("flow-side-slot");
+      if (sideSlot) sideSlot.innerHTML = "";
+      const explainBody = document.getElementById("explain-body");
+      if (explainBody) explainBody.style.display = "";
       dockSideDiagram(false);
       const fg = document.getElementById("layer-flow");
       if (fg) fg.innerHTML = "";
@@ -1961,12 +1959,19 @@
       updateSideFlowHighlight(curStep.side || null);
       // 流程里有步骤对应副图节点时，副图跟着播放器一起显示
       const flowUsesSide = (activeFlow.layer.flows[activeFlow.flowIdx].steps || []).some((st) => st && st.side);
-      dockSideDiagram(Boolean(flowUsesSide && currentSideData));
+      dockSideDiagram(false);
+      if (SHOW_SIDE_IN_PLAYER && flowUsesSide) renderSideMini(activeFlow.layer, activeFlow.layer.flows[activeFlow.flowIdx], curIdx);
+      else { const slot = document.getElementById("flow-side-slot"); if (slot) slot.innerHTML = ""; }
       // 渲染泳道图（若该流程定义了 lanes）
-      renderFlowLanes(flow, curIdx);
+      // 播放时只看主图和步骤文字：泳道图默认不画（数据仍保留，改开关即可恢复）
+      renderFlowLanes(SHOW_LANES ? flow : null, SHOW_LANES ? curIdx : -1);
 
       // 更新右侧栏播放器内容
       player.style.display = "flex";
+      // 播放时收起本课说明，让步骤文字直接出现在眼前，不用往下翻
+      const explainBody = document.getElementById("explain-body");
+      if (explainBody) explainBody.style.display = "none";
+      player.scrollIntoView({ block: "nearest" });
       document.getElementById("flow-step-label").textContent = stepDisplayLabel(curStep, curIdx);
       document.getElementById("flow-step-counter").textContent = `${curIdx + 1} / ${steps.length}`;
       document.getElementById("flow-step-text").textContent = curStep.text || "";
@@ -1996,13 +2001,30 @@
       }
 
       box.style.display = "flex";
+      let lastGroup = null;
       flows.forEach((flow, idx) => {
         const isPlaying = Boolean(activeFlow && activeFlow.layer.id === layer.id && activeFlow.flowIdx === idx);
+        // 播放时只留正在播放的那一个，步骤文字和翻页按钮才不会被挤到屏幕外
+        if (activeFlow && activeFlow.layer.id === layer.id && !isPlaying) return;
+        // 流程可选 group（分组小标题）与 hint（一句话说明它在这条线上的作用）
+        if (flow.group && flow.group !== lastGroup) {
+          const g = document.createElement("div");
+          g.className = "flow-group";
+          g.textContent = flow.group;
+          list.appendChild(g);
+          lastGroup = flow.group;
+        }
         const row = document.createElement("div");
         row.className = "flow-row" + (isPlaying ? " playing" : "");
         const nameEl = document.createElement("span");
         nameEl.className = "flow-name";
-        nameEl.textContent = `${flow.name || `流程 ${idx + 1}`}（${(flow.steps || []).length} 步）`;
+        nameEl.textContent = flow.name || `流程 ${idx + 1}`;
+        if (flow.hint) {
+          const hintEl = document.createElement("span");
+          hintEl.className = "flow-hint";
+          hintEl.textContent = flow.hint;
+          nameEl.appendChild(hintEl);
+        }
         const btn = document.createElement("button");
         btn.className = "flow-btn" + (isPlaying ? " primary" : "");
         btn.textContent = isPlaying ? "■ 停止" : "▶ 播放";
