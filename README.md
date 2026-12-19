@@ -35,6 +35,7 @@
 .
 ├── index.html          # 纯静态页面壳、22 个冻结硬件底图与交互渲染
 ├── layers.js           # 课程图层数据（每学完一课仅在此文件末尾追加）
+├── lessons.js          # 每课的完整讲解（右侧「打开完整讲解」）
 ├── SCHEMA.md           # 22 个硬件 ID 契约与图层字段规范
 ├── scripts/validate.js # 零依赖 Node 校验脚本（校验语法与硬件 ID 合法性）
 ├── scripts/check-render.js # 无头浏览器渲染检查（逐图层、逐流程、逐步）
