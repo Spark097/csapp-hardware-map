@@ -5,7 +5,7 @@ const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 
-const VALID_HARDWARE_IDS = new Set([
+const WHOLE_VIEW_IDS = new Set([
   // CPU (8)
   "cpu.cu", "cpu.pc", "cpu.alu", "cpu.reg", "cpu.tlb", "cpu.mmu", "cpu.core2", "cpu.imc",
   // Cache (4)
@@ -16,6 +16,13 @@ const VALID_HARDWARE_IDS = new Set([
   "io.timer", "irq.ctrl",
   // I/O 子系统 (6)
   "io.bridge", "io.bus", "io.dma", "io.nic", "io.periph", "io.ssd"
+]);
+
+// 放大内存视图（图层写 view: "mem"）只能用这些 ID：左栏沿用 5 个整机元件，加上 11 个内存视图元件
+const MEM_VIEW_IDS = new Set([
+  "cpu.pc", "cpu.reg", "cpu.tlb", "cpu.mmu", "io.ssd",
+  "vm.kernel", "vm.stack", "vm.mmap", "vm.heap", "vm.data", "vm.text",
+  "pm.kernel", "pm.pagetable", "pm.aheap", "pm.atext", "pm.bpage"
 ]);
 
 const rootDir = path.resolve(__dirname, "..");
@@ -65,6 +72,9 @@ if (!Array.isArray(layers)) {
       errors.push(`${tag}: 图层项必须是普通对象`);
       return;
     }
+
+    if (layer.view !== undefined && layer.view !== "mem") errors.push(`${tag} -> view 只能省略或写 "mem"`);
+    const VALID_HARDWARE_IDS = layer.view === "mem" ? MEM_VIEW_IDS : WHOLE_VIEW_IDS;
 
     if (typeof layer.id !== "string" || !layer.id.trim()) {
       errors.push(`${tag}: 缺少有效的字符串字段 id`);
@@ -319,4 +329,4 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-console.log(`[PASS] layers.js 校验通过：共 ${layers.length} 个图层，所有硬件 ID 均符合 22 元件冻结契约，写法约定检查无错误。`);
+console.log(`[PASS] layers.js 校验通过：共 ${layers.length} 个图层，所有元件 ID 均符合所在视图的契约（整机 22 个 / 放大内存 16 个），写法约定检查无错误。`);

@@ -270,6 +270,11 @@
     #layer-nodes g[data-id] { transition: opacity 0.18s; }
     .zone-box { fill: rgba(235, 230, 219, 0.45); stroke: #c7bfb0; stroke-dasharray: 5 4; stroke-width: 1.5; }
     .zone-title { font-size: 12px; font-weight: 600; fill: #6b655c; }
+    .mem-sub { font-size: 11.5px; fill: #8a8377; }
+    .mem-addr { font-size: 11px; fill: #8a8377; font-family: monospace; text-anchor: end; }
+    .mem-grow { font-size: 12px; fill: #a8a093; text-anchor: middle; }
+    .mem-cell { font-size: 13px; font-weight: 600; fill: #1f2328; text-anchor: middle; }
+    .mem-leg { font-size: 12px; fill: #57534a; }
     .core-box { fill: rgba(82, 120, 168, 0.05); stroke: #5278a8; stroke-dasharray: 7 4; stroke-width: 1.6; }
     .core-title { font-size: 12.5px; font-weight: 700; fill: #3b6998; }
     .wire { stroke: #b5afa3; stroke-width: 1.8; fill: none; }
@@ -470,14 +475,18 @@
       <div id="lesson-scroll"><div id="lesson-body"></div></div>
     </div>
     <div id="toolbar">
-      <div class="title">CSAPP 计算机系统硬件底图（横版 16:9 · 22 元件冻结版）</div>
+      <div class="title">CSAPP 计算机系统硬件底图（横版 16:9 · 整机 22 元件 + 放大内存视图）</div>
       <div>
         <button id="btn-zoom-cpu">放大 CPU</button>
+        <button id="btn-zoom-mem">放大内存</button>
       </div>
     </div>
     <div id="canvas-wrap">
       <svg id="map" viewBox="50 15 1500 865" xmlns="http://www.w3.org/2000/svg">
         <defs id="svg-defs"></defs>
+        <defs id="mem-defs">
+          <pattern id="mem-hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="#e7ecf3"></rect><line x1="0" y1="0" x2="0" y2="8" stroke="#c9d3e1" stroke-width="3"></line></pattern>
+        </defs>
         <defs id="flow-defs">
           <marker id="flow-arrow-past" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
             <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8"></path>
@@ -628,12 +637,36 @@
       "io.ssd":     { x: 1295, y: 775, w: 215, h: 72, label: "固态硬盘 SSD", group: "io" }
     };
 
+    // ---- 放大内存视图（view: "mem"）：程序眼中的内存（vm.*）vs 物理 DRAM（pm.*）
+    // cpu.pc / cpu.reg / cpu.tlb / cpu.mmu / io.ssd 在这个视图里换到左栏的位置，ID 不变
+    const MEM_NODES = {
+      "cpu.pc":   { x: 95,  y: 135, w: 210, h: 66, label: "PC 程序计数器", group: "cpu" },
+      "cpu.reg":  { x: 95,  y: 235, w: 210, h: 66, label: "寄存器组 GPR", group: "cpu" },
+      "cpu.tlb":  { x: 95,  y: 395, w: 210, h: 66, label: "TLB 地址快表", group: "cpu" },
+      "cpu.mmu":  { x: 95,  y: 495, w: 210, h: 66, label: "MMU 内存管理", group: "cpu" },
+      "io.ssd":   { x: 95,  y: 755, w: 210, h: 66, label: "固态硬盘 SSD", group: "io" },
+      "vm.kernel": { x: 420, y: 112, w: 320, h: 80,  label: "内核区（所有进程共用）", group: "vm", fill: "url(#mem-hatch)" },
+      "vm.stack":  { x: 420, y: 210, w: 320, h: 80,  label: "栈（每个线程一个）", group: "vm", fill: "#fde68a" },
+      "vm.mmap":   { x: 420, y: 340, w: 320, h: 90,  label: "映射区：共享库、JIT 代码", group: "vm", fill: "#e9d5ff" },
+      "vm.heap":   { x: 420, y: 480, w: 320, h: 120, label: "堆：Java 对象", group: "vm", fill: "#fed7aa" },
+      "vm.data":   { x: 420, y: 620, w: 320, h: 60,  label: "数据段：全局变量", group: "vm", fill: "#d9f99d" },
+      "vm.text":   { x: 420, y: 700, w: 320, h: 100, label: "代码段：程序的机器指令", group: "vm", fill: "#bae6fd" },
+      "pm.kernel":    { x: 965,  y: 130, w: 272, h: 112, label: "内核代码和数据", group: "pm", fill: "url(#mem-hatch)" },
+      "pm.pagetable": { x: 1245, y: 130, w: 132, h: 52,  label: "页表", group: "pm", fill: "#c4b5fd" },
+      "pm.aheap":     { x: 1175, y: 310, w: 62,  h: 52,  label: "A 堆", group: "pm", fill: "#fdba74" },
+      "pm.atext":     { x: 1385, y: 430, w: 62,  h: 52,  label: "A 代码", group: "pm", fill: "#fdba74" },
+      "pm.bpage":     { x: 1035, y: 490, w: 62,  h: 52,  label: "B 页", group: "pm", fill: "#86efac" }
+    };
+    const WHOLE_NODES = { ...NODES };
+    const WHOLE_ID_SET = new Set(Object.keys(WHOLE_NODES));
+    const MEM_ID_SET = new Set(Object.keys(MEM_NODES));
+    let currentView = "whole";   // "whole" | "mem"
+
     // =========================================================================
     // 2. 运行期校验：22 个硬件 ID 合法性检查
     // =========================================================================
     function validateLayers(layers, nodes) {
       const errors = [];
-      const validIds = new Set(Object.keys(nodes));
       const banner = document.getElementById("validation-banner");
 
       if (!Array.isArray(layers)) {
@@ -645,6 +678,9 @@
             errors.push(`${tag}: 图层项必须是对象`);
             return;
           }
+          if (layer.view !== undefined && layer.view !== "mem") errors.push(`${tag} -> view 只能省略或写 "mem"`);
+          // 整机图层只能用 22 个整机 ID；view: "mem" 的图层只能用放大内存视图里的 ID
+          const validIds = layer.view === "mem" ? MEM_ID_SET : WHOLE_ID_SET;
 
           (layer.highlight || []).forEach((id, i) => {
             if (!validIds.has(id)) {
@@ -782,7 +818,9 @@
       bus:   { fill: "#f2f0ec", stroke: "#8c857b" },
       mem:   { fill: "#eef6ef", stroke: "#639a76" },
       irq:   { fill: "#fbf3e6", stroke: "#c48b45" },
-      io:    { fill: "#f4f0f8", stroke: "#8e79b2" }
+      io:    { fill: "#f4f0f8", stroke: "#8e79b2" },
+      vm:    { fill: "#ffffff", stroke: "#a8a093", dash: "5 3" },
+      pm:    { fill: "#ffffff", stroke: "#a8a093" }
     };
 
     const BASE_WIRES = [
@@ -841,6 +879,7 @@
     function renderZonesAndAxis() {
       const g = document.getElementById("layer-zones");
       g.innerHTML = "";
+      if (currentView === "mem") { renderMemZones(g); return; }
 
       // 顶部存储层次标尺（与右侧 SSD 留足间距，避免重叠）
       const ruler = svgEl("g", { id: "storage-ruler" });
@@ -867,6 +906,11 @@
     function renderBaseWires() {
       const g = document.getElementById("layer-wires");
       g.innerHTML = "";
+      if (currentView === "mem") {
+        const a = NODES["cpu.tlb"], b = NODES["cpu.mmu"];
+        g.appendChild(svgEl("line", { x1: a.x + a.w / 2, y1: a.y + a.h, x2: b.x + b.w / 2, y2: b.y, class: "wire" }));
+        return;
+      }
       BASE_WIRES.forEach(([a, b]) => {
         const na = NODES[a], nb = NODES[b];
         if (!na || !nb) return;
@@ -895,9 +939,10 @@
         const groupEl = svgEl("g", { "data-id": id });
         const rect = svgEl("rect", {
           x: n.x, y: n.y, width: n.w, height: n.h, rx: 8,
-          fill: st.fill, stroke: st.stroke, "stroke-width": 2,
+          fill: n.fill || st.fill, stroke: st.stroke, "stroke-width": 2,
           class: "node-rect", id: `node-${id}`
         });
+        if (st.dash) rect.setAttribute("stroke-dasharray", st.dash);
         rect.addEventListener("click", () => {
           document.getElementById("explain-title").textContent = `${n.label} (${id})`;
           document.getElementById("explain-body").textContent = `所属分组：${n.group}。点击右侧图层可查看该元件在各课程中的高亮与数据流。`;
@@ -1050,8 +1095,9 @@
       // 遇到中间遮挡时，优先沿空白走廊走圆角折线
       const fcx = nf.x + nf.w / 2, fcy = nf.y + nf.h / 2;
       const tcx = nt.x + nt.w / 2, tcy = nt.y + nt.h / 2;
-      const hCorridors = [526, 70, 678, 868];
-      const vCorridors = [32, 447, 640, 805, 1145, 1555];
+      const isMem = currentView === "mem";
+      const hCorridors = isMem ? [35, 872, 650] : [526, 70, 678, 868];
+      const vCorridors = isMem ? [340, 400, 768, 935, 1545] : [32, 447, 640, 805, 1145, 1555];
 
       const candidates = [];
       const evalPolyline = (midPts) => {
@@ -1104,7 +1150,7 @@
     // 标尺隐藏时，视图上移 60，把空出来的顶部让给内容
     let rulerHidden = false;
     function applyViewBox() {
-      const vb = isZoomCpu ? "45 75 1100 460" : (rulerHidden ? "50 35 1500 845" : "50 15 1500 865");
+      const vb = currentView === "mem" ? "50 15 1500 865" : (isZoomCpu ? "45 75 1100 460" : (rulerHidden ? "50 35 1500 845" : "50 15 1500 865"));
       document.getElementById("map").setAttribute("viewBox", vb);
     }
 
@@ -2122,6 +2168,7 @@
           // 默认单选；按住 Shift 可叠加多个图层对比
           if (!e.shiftKey) activeLayers.clear();
           if (cb.checked) activeLayers.add(layer.id); else activeLayers.delete(layer.id);
+          if (cb.checked) setView(layer.view === "mem" ? "mem" : "whole", false);
           renderOverlays();
           renderSidebar();
         });
@@ -2134,6 +2181,7 @@
         row.addEventListener("click", (e) => {
           if (!e.shiftKey) activeLayers.clear();
           activeLayers.add(layer.id);
+          setView(layer.view === "mem" ? "mem" : "whole", false);
           renderOverlays();
           selectedLayerId = layer.id;
           stopFlow();
@@ -2154,6 +2202,66 @@
       e.target.textContent = isZoomCpu ? "还原整机视图" : "放大 CPU";
       applyViewBox();
     });
+
+    // ---- 放大内存视图：切换视图时把 NODES 换成该视图的元件坐标，其余渲染代码不用区分视图
+    function setView(view, rerender = true) {
+      if (view === currentView) return;
+      if (activeFlow) stopFlow();
+      currentView = view;
+      for (const k of Object.keys(NODES)) delete NODES[k];
+      Object.assign(NODES, view === "mem" ? MEM_NODES : WHOLE_NODES);
+      flowLabelLayoutCache.clear();
+      const zc = document.getElementById("btn-zoom-cpu");
+      const zm = document.getElementById("btn-zoom-mem");
+      zc.style.display = view === "mem" ? "none" : "";
+      zm.classList.toggle("active", view === "mem");
+      zm.textContent = view === "mem" ? "还原整机视图" : "放大内存";
+      renderZonesAndAxis();
+      renderBaseWires();
+      renderNodes();
+      if (rerender) renderOverlays(); else applyViewBox();
+    }
+    document.getElementById("btn-zoom-mem").addEventListener("click", () => {
+      if (currentView !== "mem" && isZoomCpu) document.getElementById("btn-zoom-cpu").click();
+      setView(currentView === "mem" ? "whole" : "mem");
+    });
+
+    function renderMemZones(g) {
+      const zone = (x, y, w, h, title, sub, extra = {}) => {
+        g.appendChild(svgEl("rect", { x, y, width: w, height: h, rx: 12, class: "zone-box", ...extra }));
+        g.appendChild(svgEl("text", { x: x + 16, y: y + 24, class: "zone-title" }, title));
+        if (sub) g.appendChild(svgEl("text", { x: x + 16, y: y + 41, class: "mem-sub" }, sub));
+      };
+      zone(70, 45, 260, 555, "CPU 核 0（硬件）", "位置同整机图，左上角的核 0", { class: "core-box" });
+      zone(70, 700, 260, 160, "I/O 子系统（硬件）", "缺页时从这里调入");
+      zone(350, 45, 410, 815, "进程 A（JVM）眼中的内存", "不是硬件、不占位置：页表定义的一张地址表", { "stroke-dasharray": "2 5" });
+      zone(775, 45, 155, 815, "进程 B 眼中", "也有完整的一份", { "stroke-dasharray": "2 5" });
+      zone(945, 45, 590, 815, "物理主存 DRAM（硬件，整机图里的 mem.dram）", "切成 4KB 的页框，各进程的页零散地混在一起");
+      g.appendChild(svgEl("text", { x: 412, y: 128, class: "mem-addr" }, "高地址"));
+      g.appendChild(svgEl("text", { x: 412, y: 812, class: "mem-addr" }, "0x0000"));
+      g.appendChild(svgEl("text", { x: 580, y: 322, class: "mem-grow" }, "↓ 栈向下长"));
+      g.appendChild(svgEl("text", { x: 580, y: 462, class: "mem-grow" }, "↑ 堆向上长"));
+      // 进程 B：示意，不是元件
+      [[112, 80, "内核区", "url(#mem-hatch)"], [210, 60, "栈", "#fde68a"], [340, 60, "映射区", "#e9d5ff"], [480, 80, "堆", "#fed7aa"], [620, 50, "数据段", "#d9f99d"], [700, 100, "代码段", "#bae6fd"]]
+        .forEach(([y, h, t, f]) => {
+          g.appendChild(svgEl("rect", { x: 790, y, width: 125, height: h, rx: 8, fill: f, "fill-opacity": 0.8, stroke: "#a8a093", "stroke-width": 1.5, "stroke-dasharray": "5 3" }));
+          g.appendChild(svgEl("text", { x: 852, y: y + h / 2 + 5, class: "mem-cell" }, t));
+        });
+      // 物理页框网格：K/P/H/T/Q 处是元件，其余是示意
+      const rows = ["KKKKPPAB", "KKKKFAFB", "AAFBBAFA", "FBAHFFBA", "AFFBAAAF", "BBAFFATB", "AQFBFFAA", "FABBAFFF", "FFAFBFAF"];
+      const col = { A: "#fdba74", B: "#86efac", F: "#ffffff" };
+      rows.forEach((row, r) => [...row].forEach((k, c) => {
+        if (!col[k]) return;
+        g.appendChild(svgEl("rect", { x: 965 + c * 70, y: 130 + r * 60, width: 62, height: 52, rx: 4, fill: col[k], stroke: "#cfc8b9", "stroke-width": 1.2 }));
+      }));
+      const leg = [["内核", "url(#mem-hatch)"], ["页表", "#c4b5fd"], ["进程 A 的页", "#fdba74"], ["进程 B 的页", "#86efac"], ["空闲", "#ffffff"]];
+      leg.forEach(([t, f], i) => {
+        const x = 965 + i * 110;
+        g.appendChild(svgEl("rect", { x, y: 700, width: 20, height: 16, rx: 3, fill: f, stroke: "#a8a093" }));
+        g.appendChild(svgEl("text", { x: x + 26, y: 713, class: "mem-leg" }, t));
+      });
+      g.appendChild(svgEl("text", { x: 965, y: 760, class: "mem-sub" }, "页表记录：A 的哪一页虚拟地址 → 放在哪个物理页框。每个进程一张，自己也放在 DRAM 里。"));
+    }
 
     validateLayers(typeof LAYERS !== "undefined" ? LAYERS : null, NODES);
     renderZonesAndAxis();
