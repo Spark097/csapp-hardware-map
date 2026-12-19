@@ -143,6 +143,30 @@
     .detail-tab[hidden] { display: none; }
     .tab-pane { display: none; }
     .tab-pane.active { display: block; }
+    /* 完整讲解（lessons.js）：右侧按钮 + 盖在主图上的阅读层 */
+    #btn-lesson { align-self: flex-start; padding: 6px 14px; font-size: 13px; border-radius: 6px; border: 1px solid #0369a1; background: #e8f3fa; color: #0369a1; cursor: pointer; font-weight: 600; }
+    #btn-lesson:hover { background: #d6eaf6; }
+    #btn-lesson[hidden] { display: none; }
+    #lesson-overlay { position: absolute; inset: 0; z-index: 30; background: #fbf9f5; display: flex; flex-direction: column; }
+    #lesson-overlay[hidden] { display: none; }
+    .lesson-bar { display: flex; align-items: center; justify-content: space-between; padding: 10px 20px; border-bottom: 1px solid #dfd9cc; background: #f4f1ea; }
+    #lesson-title { font-size: 14px; font-weight: 600; color: #1f2328; }
+    .lesson-bar button { padding: 5px 12px; font-size: 13px; border-radius: 6px; border: 1px solid #cfc8b9; background: #fff; cursor: pointer; }
+    #lesson-scroll { flex: 1; overflow-y: auto; }
+    #lesson-body { max-width: 860px; margin: 0 auto; padding: 8px 32px 60px; font-size: 15px; line-height: 1.8; color: #2d2a25; }
+    #lesson-body h1 { font-size: 24px; margin: 22px 0 8px; }
+    #lesson-body h2 { font-size: 19px; margin: 30px 0 8px; padding-bottom: 4px; border-bottom: 1px solid #e4ddcf; }
+    #lesson-body h3 { font-size: 16px; margin: 20px 0 6px; }
+    #lesson-body p { margin: 8px 0; }
+    #lesson-body ul, #lesson-body ol { margin: 6px 0; padding-left: 24px; }
+    #lesson-body li { margin: 3px 0; }
+    #lesson-body blockquote { margin: 10px 0; padding: 6px 14px; border-left: 3px solid #d97a2b; background: #f6efe4; color: #5b564d; }
+    #lesson-body pre { background: #f1ede4; border: 1px solid #e4ddcf; border-radius: 6px; padding: 10px 14px; overflow-x: auto; font-size: 13px; line-height: 1.55; font-family: "SFMono-Regular", Consolas, "Microsoft YaHei Mono", monospace; }
+    #lesson-body table { border-collapse: collapse; margin: 10px 0; font-size: 14px; width: 100%; }
+    #lesson-body th, #lesson-body td { border: 1px solid #ddd5c6; padding: 6px 10px; text-align: left; vertical-align: top; }
+    #lesson-body th { background: #f1ede4; }
+    .lesson-play { display: inline-block; margin: 6px 0; padding: 7px 16px; font-size: 14px; border-radius: 6px; border: 1px solid #c2410c; background: #fff4ec; color: #c2410c; cursor: pointer; font-weight: 600; }
+    .lesson-play:hover { background: #ffe8d6; }
     #explain-title { font-size: 15px; font-weight: 600; color: #1f2328; }
     #explain-body { font-size: 13.5px; line-height: 1.65; color: #3d3a34; display: flex; flex-direction: column; gap: 7px; }
     .explain-line { padding-left: 11px; border-left: 3px solid #e4ddcf; }
@@ -438,6 +462,13 @@
 <body>
   <div id="stage">
     <div id="validation-banner" role="alert"></div>
+    <div id="lesson-overlay" hidden>
+      <div class="lesson-bar">
+        <span id="lesson-title"></span>
+        <button id="btn-lesson-close">关闭讲解（Esc）</button>
+      </div>
+      <div id="lesson-scroll"><div id="lesson-body"></div></div>
+    </div>
     <div id="toolbar">
       <div class="title">CSAPP 计算机系统硬件底图（横版 16:9 · 22 元件冻结版）</div>
       <div>
@@ -474,6 +505,7 @@
       <div id="explain-body">
         点击左侧任意硬件元件可查看其 ID 与所属分组；点击顶部「放大 CPU」可切换至 CPU 内部局部视图。确认冻结后，后续每课仅在 LAYERS 末尾追加新图层。
       </div>
+      <button id="btn-lesson" hidden>打开完整讲解</button>
       <div id="detail-tabs" role="tablist">
         <button class="detail-tab" data-tab="flows">流程</button>
         <button class="detail-tab" data-tab="side">副图</button>
@@ -517,6 +549,7 @@
   <div id="term-tooltip" role="tooltip"></div>
 
   <script src="layers.js"></script>
+  <script src="lessons.js"></script>
   <script>
     // 右侧详情标签页：流程 / 副图 / 术语，只显示当前图层有内容的标签
     let preferredTab = "flows";
@@ -868,6 +901,7 @@
         rect.addEventListener("click", () => {
           document.getElementById("explain-title").textContent = `${n.label} (${id})`;
           document.getElementById("explain-body").textContent = `所属分组：${n.group}。点击右侧图层可查看该元件在各课程中的高亮与数据流。`;
+          updateLessonButton(null);
         });
         groupEl.appendChild(rect);
         const cy = n.h <= 36 ? n.y + n.h / 2 + 5 : n.y + n.h / 2 - 2;
@@ -2108,6 +2142,7 @@
           renderFlowsPanel(layer);
           renderSideDiagram(layer.side);
           renderSidebar();
+          updateLessonButton(layer.id);
         });
         list.appendChild(row);
       });
@@ -2126,6 +2161,95 @@
     renderNodes();
     renderSidebar();
     renderOverlays();
+  </script>
+  <script>
+    // 完整讲解：LESSONS[图层 id] 里的简易 Markdown，盖在主图上阅读；[[flow:N]] 一行渲染成「在图上播放」按钮
+    const HAS_LESSONS = typeof LESSONS === "object" && LESSONS !== null;
+    let lessonLayerId = null;
+    function updateLessonButton(layerId) {
+      const btn = document.getElementById("btn-lesson");
+      lessonLayerId = layerId;
+      btn.hidden = !(HAS_LESSONS && layerId && LESSONS[layerId]);
+      closeLesson();
+    }
+    function escHtml(t) { return t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+    function inlineMd(t) { return escHtml(t).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>"); }
+    function renderLessonMd(md) {
+      const lines = md.replace(/\r/g, "").split("\n");
+      const out = [];
+      let i = 0;
+      while (i < lines.length) {
+        const line = lines[i];
+        if (/^~~~/.test(line)) {
+          const buf = []; i++;
+          while (i < lines.length && !/^~~~/.test(lines[i])) buf.push(lines[i++]);
+          i++;
+          out.push(`<pre>${escHtml(buf.join("\n"))}</pre>`);
+          continue;
+        }
+        let m;
+        if ((m = line.match(/^\[\[flow:(\d+)\]\]\s*$/))) {
+          const layer = LAYERS.find((l) => l.id === lessonLayerId);
+          const f = layer && layer.flows && layer.flows[+m[1]];
+          if (f) out.push(`<p><button class="lesson-play" data-flow="${m[1]}">▶ 在图上播放：${escHtml(f.name)}</button></p>`);
+          i++; continue;
+        }
+        if ((m = line.match(/^(#{1,3})\s+(.*)$/))) { out.push(`<h${m[1].length}>${inlineMd(m[2])}</h${m[1].length}>`); i++; continue; }
+        if (/^\|/.test(line)) {
+          const rows = [];
+          while (i < lines.length && /^\|/.test(lines[i])) rows.push(lines[i++]);
+          const cells = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+          const body = rows.filter((r, k) => !(k === 1 && /^\|[\s\-:|]+\|?$/.test(r)));
+          const head = cells(body[0]).map((c) => `<th>${inlineMd(c)}</th>`).join("");
+          const rest = body.slice(1).map((r) => `<tr>${cells(r).map((c) => `<td>${inlineMd(c)}</td>`).join("")}</tr>`).join("");
+          out.push(`<table><thead><tr>${head}</tr></thead><tbody>${rest}</tbody></table>`);
+          continue;
+        }
+        if (/^\s*([-*]|\d+\.)\s+/.test(line)) {
+          const ordered = /^\s*\d+\./.test(line);
+          const items = [];
+          while (i < lines.length && /^\s*([-*]|\d+\.)\s+/.test(lines[i])) items.push(lines[i++].replace(/^\s*([-*]|\d+\.)\s+/, ""));
+          const tag = ordered ? "ol" : "ul";
+          out.push(`<${tag}>${items.map((t) => `<li>${inlineMd(t)}</li>`).join("")}</${tag}>`);
+          continue;
+        }
+        if (/^>\s?/.test(line)) {
+          const buf = [];
+          while (i < lines.length && /^>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^>\s?/, ""));
+          out.push(`<blockquote>${inlineMd(buf.join(" "))}</blockquote>`);
+          continue;
+        }
+        if (line.trim() === "") { i++; continue; }
+        const buf = [];
+        while (i < lines.length && lines[i].trim() !== "" && !/^(~~~|#{1,3}\s|\||>|\s*([-*]|\d+\.)\s|\[\[flow:)/.test(lines[i])) buf.push(lines[i++]);
+        out.push(`<p>${inlineMd(buf.join(""))}</p>`);
+      }
+      return out.join("\n");
+    }
+    function openLesson() {
+      if (!HAS_LESSONS || !lessonLayerId || !LESSONS[lessonLayerId]) return;
+      const layer = LAYERS.find((l) => l.id === lessonLayerId);
+      if (activeFlow) stopFlow();
+      document.getElementById("lesson-title").textContent = `完整讲解 · ${layer ? layer.id + " " + layer.title : lessonLayerId}`;
+      document.getElementById("lesson-body").innerHTML = renderLessonMd(LESSONS[lessonLayerId]);
+      document.getElementById("lesson-scroll").scrollTop = 0;
+      document.getElementById("lesson-overlay").hidden = false;
+    }
+    function closeLesson() { document.getElementById("lesson-overlay").hidden = true; }
+    document.getElementById("btn-lesson").addEventListener("click", openLesson);
+    document.getElementById("btn-lesson-close").addEventListener("click", closeLesson);
+    document.getElementById("lesson-body").addEventListener("click", (e) => {
+      const b = e.target.closest(".lesson-play");
+      if (!b) return;
+      const layer = LAYERS.find((l) => l.id === lessonLayerId);
+      closeLesson();
+      preferredTab = "flows";
+      startFlow(layer, +b.dataset.flow);
+    });
+    document.getElementById("flows-list").addEventListener("click", closeLesson);
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !document.getElementById("lesson-overlay").hidden) closeLesson();
+    });
   </script>
 </body>
 </html>
