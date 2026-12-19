@@ -468,5 +468,64 @@ const LAYERS = [
         "限流没了：要加 Semaphore": { name: "下游 D365", ids: ["io.nic"] }
       }
     }
+  },
+  {
+    id: "L02",
+    title: "指令与取指-译码-执行",
+    highlight: ["cpu.pc", "cpu.cu", "cpu.alu", "cpu.reg", "cache.l1i", "cache.l1d"],
+    arrows: [
+      ["cpu.pc",    "cache.l1i", "① 按 PC 取指"],
+      ["cache.l1i", "cpu.cu",    "② 送进 CU 译码"],
+      ["cpu.cu",    "cpu.alu",   "③ 指挥执行"],
+      ["cache.l1d", "cpu.reg",   "load 读 / store 写"]
+    ],
+    notes: {
+      "cpu.pc":    "下一条指令的地址；跳转 = 改写它",
+      "cpu.cu":    "认出指令要干什么，指挥其他部件",
+      "cpu.alu":   "只算寄存器里的值",
+      "cpu.reg":   "十几个，ALU 的原料和结果都放这里",
+      "cache.l1i": "指令也在内存里，走这条路取",
+      "cache.l1d": "数据走这条路"
+    },
+    explain: "为什么学：看懂一行 Java 在 CPU 上变成什么，才知道哪里会被插队。① 地基：程序 = 内存里的一串机器指令，每条只做一件小事。CPU 只会循环：按 PC 取指，CU 译码，执行，PC 指向下一条。ALU 只算寄存器里的值。② 推论一 = 一行代码要拆成多条指令：count++ 是读、加、写三步，每两步之间都能被插进来。③ 推论二 = 跳转就是改写 PC：循环、方法调用、异常都靠它。",
+    terms: {
+      "机器指令": "CPU 能直接执行的最小命令，本身是一串字节。每条只做一件小事：读内存、写内存、算一次、比较、跳转。",
+      "指令集": "一种 CPU 认得的全部指令及编码，如 x86-64、ARM。同一份 Java 字节码，JIT 在不同机器上翻译成不同指令集的机器码（L10 详讲）。",
+      "取指-译码-执行": "CPU 唯一的工作循环：按 PC 取指令，CU 认出它要干什么，交给 ALU 或访存部件执行，PC 指向下一条。现代 CPU 用流水线让多条指令重叠进行，单线程看结果和一条条执行一样（多核下能看出差别，见 L09 的重排）。",
+      "PC": "程序计数器，存下一条要执行的指令的地址，x86-64 叫 RIP。CPU 永远按它取下一条。",
+      "标志寄存器": "记录上一次运算的特征：结果是否为零、是否为负、是否溢出。条件跳转看它决定跳不跳。",
+      "lock 前缀": "x86 指令前加 lock，执行期间独占这条缓存行，别的核插不进来。单条指令本身只保证不会被中断从中间切开，不保证多核下原子。"
+    },
+    flows: [
+      {
+        name: "count++ 在 CPU 上怎么跑",
+        group: "推论一：一行代码 = 多条指令",
+        hint: "一条指令走一圈，再看三条之间的缝",
+        steps: [
+          { at: ["cpu.pc", "cpu.cu", "cpu.alu"], label: "场景：执行 count++", text: "要看什么过程：Java 的 count++ 经 JIT 编译成机器指令放在内存里，CPU 一条条执行。按 CSAPP 第 12 章的写法拆成三条：load 读、add 加、store 写。②–⑤ 看第一条指令怎么走完一圈，⑥⑦ 看后两条，⑧ 回到并发" },
+          { from: "cpu.pc", to: "cache.l1i", label: "PC 给出地址", text: "PC 里存着下一条指令的地址，CPU 按这个地址去 L1i 取指令。指令和数据一样存在内存里，只是走指令缓存这条路" },
+          { from: "cache.l1i", to: "cpu.cu", label: "取到 load", text: "load 指令的几个字节送进 CU。同时 PC 加上这条指令的长度，指向紧挨着的下一条" },
+          { at: ["cpu.cu"], label: "CU 译码 load", text: "CU 认出这是「把内存里 count 的值读进寄存器」。用哪个寄存器、读哪个地址，都编码在指令里" },
+          { from: "cache.l1d", to: "cpu.reg", label: "load count=5", text: "执行：按地址从 L1d 读出 5，放进寄存器。地址要先经 MMU 翻译（L06 详讲）；L1d 没命中就逐级往下找（L04）" },
+          { from: "cpu.reg", to: "cpu.alu", label: "add 5→6", text: "第二条 add 同样先取指、译码（这里省略）。执行时 ALU 拿寄存器里的 5 加 1，结果 6 写回寄存器。ALU 只算寄存器里的值，所以内存里的 count 仍是 5" },
+          { from: "cpu.reg", to: "cache.l1d", label: "store 6", text: "第三条 store 把寄存器里的 6 写回 count 的地址。到这一步，内存里的 count 才变成 6" },
+          { at: ["io.timer", "cpu.core2"], label: "两条之间可插队", text: "三条指令之间有两道缝。定时器中断只在指令之间生效，可以在缝里切走线程（L05a）；另一个核可以在缝里读写同一个 count（L09）。这就是丢失更新的来源。x86 也可能把 count++ 编成一条 add [mem]，但硬件内部仍是读、加、写三步，多核下照样能被插入；加了 lock 前缀才独占缓存行，CAS（lock cmpxchg）就是这样做的" }
+        ]
+      },
+      {
+        name: "循环：跳转就是改写 PC",
+        group: "推论二：跳转 = 改写 PC",
+        hint: "PC 不只会往下走",
+        steps: [
+          { at: ["cpu.pc", "cpu.cu"], label: "场景：for 循环回到开头", text: "接上一个流程：那里 PC 每次都指向紧挨着的下一条。可循环要回头，if 要跳过一段。要看什么过程：for (i = 0; i < 3; i++) 编译后，循环末尾是一条比较 cmp 加一条条件跳转 jl。②–⑥ 看 CPU 怎么回到循环开头，⑦ 推广到方法调用和异常" },
+          { from: "cpu.pc", to: "cache.l1i", label: "PC 取 cmp", text: "PC 指向 cmp，按地址从 L1i 取指，送进 CU 译码" },
+          { from: "cpu.reg", to: "cpu.alu", label: "ALU 比 i 和 3", text: "执行 cmp：ALU 算 i − 3，结果不保存，只把「是否小于」记进标志寄存器（它也在寄存器组里）" },
+          { from: "cache.l1i", to: "cpu.cu", label: "取到 jl", text: "PC 已指向下一条 jl，取进 CU 译码：意思是「上一次比较是小于，就跳到循环开头」" },
+          { from: "cpu.cu", to: "cpu.pc", label: "CU 改写 PC", text: "标志显示 i < 3，CU 把循环开头的地址写进 PC。跳转指令做的全部事情就是这一件" },
+          { at: ["cpu.pc", "cache.l1i"], label: "按新 PC 取指", text: "下一次取指按新的 PC，取到的是循环体第一条指令，循环又跑一遍。等 i 到 3，标志变了，jl 不改 PC，PC 照常往下，走出循环" },
+          { at: ["irq.ctrl", "cpu.pc"], label: "谁都能改 PC", text: "推广：if/else 是条件跳转；方法调用 call 先把返回地址压栈再改 PC，return 从栈里取回地址写进 PC；中断和异常是硬件强行改 PC（L05a）。CPU 自己永远只做一件事：按 PC 取下一条" }
+        ]
+      }
+    ]
   }
 ];
