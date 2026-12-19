@@ -281,6 +281,8 @@ const LAYERS = [
     flows: [
       {
         name: "先看懂：「其他核心」里有什么",
+        group: "铺垫",
+        hint: "线程 A、B 分别在哪个核，各有什么",
         steps: [
           { at: ["cpu.cu", "cpu.reg", "cache.l2", "cpu.core2"], label: "场景", text: "要做什么：先认清图上「核 0」虚线框和「其他核心」长条分别是什么。为什么：后面的流程里线程 A 在核 0、线程 B 在其他核心，问题都出在两个核各有一套寄存器和缓存。②–⑦ 拆开看一个核，⑧ 回到并发", side: "地基：每核私有寄存器和写缓冲" },
           { at: ["cpu.cu", "cpu.pc", "cpu.reg", "cpu.alu"], label: "执行部分", text: "核 0 的执行部分：CU 译码、PC 指向下一条指令、寄存器放正在算的值、ALU 做运算。线程 A 的 PC 和寄存器值此刻就装在这里" },
@@ -294,9 +296,11 @@ const LAYERS = [
       },
       {
         name: "count++ 丢失更新（两个核）",
+        group: "问题一：竞态（两个线程同时改）",
+        hint: "出错过程",
         lanes: ["核0 · 线程A", "共享的 count", "核1 · 线程B"],
         steps: [
-          { at: ["cpu.reg", "cpu.core2"], label: "场景：两线程各做一次 count++", text: "要做什么：两个线程同时对共享变量 count 各做一次 count++。期望：count 从 5 变成 7。实际：可能只变成 6，少加了一次。②–⑦ 看原因，⑧ 是修法", side: "地基：线程交错或同时跑" },
+          { at: ["cpu.reg", "cpu.core2"], label: "场景：两线程各做一次 count++", text: "接上一个流程：A、B 各在一个核上、各有一套寄存器。问题一就出在这里。要做什么：两个线程同时对共享变量 count 各做一次 count++。期望：count 从 5 变成 7。实际：可能只变成 6，少加了一次。②–⑦ 看原因，⑧ 是修法", side: "地基：线程交错或同时跑" },
           { lane: 1, cross: 0, from: "cache.l1d", to: "cpu.reg", label: "A load 5", text: "线程 A 把 count=5 读进核 0 的寄存器", side: "地基：每核私有寄存器和写缓冲" },
           { lane: 1, cross: 2, from: "cache.l3", to: "cpu.core2", label: "B load 5", text: "几乎同时，核 1 上的线程 B 也读到 5（A 还没写回）。B 其实先查核 1 自己的 L1d/L2，没命中才到 L3，底图把这段折叠在长条里了", side: "读-改-写可被插入" },
           { lane: 0, at: ["cpu.alu", "cpu.reg"], label: "A add→6", text: "A 在自己的寄存器里算出 6，内存里仍是 5", side: "读-改-写可被插入" },
@@ -308,9 +312,11 @@ const LAYERS = [
       },
       {
         name: "CAS 怎么做到不丢数",
+        group: "问题一：竞态（两个线程同时改）",
+        hint: "修好后怎么跑",
         lanes: ["核0 · 线程A", "共享的 count", "核1 · 线程B"],
         steps: [
-          { at: ["cpu.reg", "cpu.core2"], label: "场景：换成 AtomicInteger 再跑", text: "要做什么：同样两个线程，把 count++ 换成 AtomicInteger 的 incrementAndGet()。期望：5 变成 7。这次确实是 7。②–⑦ 看 CAS 怎么做到", side: "修：synchronized / CAS" },
+          { at: ["cpu.reg", "cpu.core2"], label: "场景：换成 AtomicInteger 再跑", text: "接上一个流程：B 的结果覆盖了 A 的，少加了一次。这次换成 CAS 再跑一遍。要做什么：同样两个线程，把 count++ 换成 AtomicInteger 的 incrementAndGet()。期望：5 变成 7。这次确实是 7。②–⑦ 看 CAS 怎么做到", side: "修：synchronized / CAS" },
           { lane: 1, cross: 0, from: "cache.l1d", to: "cpu.reg", label: "A 读到 5", text: "A 读到 5，打算写成 6。先记住「我读到的是 5」", side: "修：synchronized / CAS" },
           { lane: 1, cross: 2, from: "cache.l3", to: "cpu.core2", label: "B 读到 5", text: "B 也读到 5，也打算写成 6。到这里和出 bug 时一模一样", side: "修：synchronized / CAS" },
           { lane: 0, cross: 1, from: "cpu.reg", to: "cache.l1d", label: "A CAS 5→6", text: "A 执行 CAS：内存里还是 5 吗？是，那就写成 6。「比较 + 写入」是一条指令（x86 的 lock cmpxchg），执行时独占这条缓存行，别的核插不进来", side: "修：synchronized / CAS" },
@@ -321,9 +327,11 @@ const LAYERS = [
       },
       {
         name: "停止标志读不到（可见性）",
+        group: "问题二：可见性（一个写，一个读）",
+        hint: "出错过程",
         lanes: ["核0 · 线程A", "缓存 / 内存", "核1 · 线程B"],
         steps: [
-          { at: ["cpu.reg", "cpu.core2"], label: "场景：A 想让 B 停下", text: "要做什么：主线程 A 想让后台线程 B 停下，B 跑 while (!stop) {}，A 过一会儿执行 stop = true。期望：B 看到 true 就退出循环。实际：B 可能永远停不下来，程序卡死。②–⑤ 看原因，⑥ 是修法", side: "地基：每核私有寄存器和写缓冲" },
+          { at: ["cpu.reg", "cpu.core2"], label: "场景：A 想让 B 停下", text: "换一个问题：前面是两个线程同时改，这里是一个写、一个读。要做什么：主线程 A 想让后台线程 B 停下，B 跑 while (!stop) {}，A 过一会儿执行 stop = true。期望：B 看到 true 就退出循环。实际：B 可能永远停不下来，程序卡死。②–⑤ 看原因，⑥ 是修法", side: "地基：每核私有寄存器和写缓冲" },
           { lane: 1, cross: 2, from: "cache.l3", to: "cpu.core2", label: "B 读到 false", text: "线程 B 执行 while (!stop) {}，第一次读到 false。JIT 发现循环里没人改 stop，于是只读这一次，之后一直用寄存器里的 false", side: "读方：JIT 只读一次" },
           { lane: 0, cross: 1, from: "cpu.reg", to: "cache.l1d", label: "A 写 true", text: "线程 A 执行 stop = true；写入先进核 0 的写缓冲区。它在 L1d 之前，还不算进缓存，所以 MESI 也看不到，稍后才进 L1d", side: "写方：写入晚到或被换序" },
           { lane: 1, at: ["cache.l1d", "cache.l3"], label: "写入进 L1d", text: "写入落到 L1d 后 MESI 才开始起作用：让核 1 里这一行的旧副本作废。所以缓存是一致的，问题出在缓存前面（写缓冲区）和核里面（寄存器）", side: "写方：写入晚到或被换序" },
@@ -333,9 +341,11 @@ const LAYERS = [
       },
       {
         name: "volatile 怎么让 B 停下",
+        group: "问题二：可见性（一个写，一个读）",
+        hint: "修好后怎么跑",
         lanes: ["核0 · 线程A", "缓存 / 内存", "核1 · 线程B"],
         steps: [
-          { at: ["cpu.reg", "cpu.core2"], label: "场景：stop 加了 volatile 再跑", text: "要做什么：同样的程序，只把声明改成 private volatile boolean stop。期望：A 写 true 后 B 很快退出。这次确实退出了。②–⑥ 看 volatile 改了哪两处", side: "修：volatile / 锁 / get" },
+          { at: ["cpu.reg", "cpu.core2"], label: "场景：stop 加了 volatile 再跑", text: "接上一个流程：B 只看寄存器，永远停不下来。这次给 stop 加上 volatile 再跑一遍。要做什么：同样的程序，只把声明改成 private volatile boolean stop。期望：A 写 true 后 B 很快退出。这次确实退出了。②–⑥ 看 volatile 改了哪两处", side: "修：volatile / 锁 / get" },
           { lane: 1, cross: 2, from: "cache.l3", to: "cpu.core2", label: "B 读到 false", text: "B 第一轮读到 false，继续循环。因为 stop 是 volatile，JIT 不许把读挪出循环：改动一，读方每一轮都必须真的去读", side: "修：volatile / 锁 / get" },
           { lane: 1, cross: 2, from: "cache.l3", to: "cpu.core2", label: "B 每轮都读", text: "第二轮、第三轮……B 每次都伸手去缓存读，这根箭头一直都在。对比修之前：只有第一轮有箭头", side: "修：volatile / 锁 / get" },
           { lane: 0, cross: 1, from: "cpu.reg", to: "cache.l1d", label: "A 写 true", text: "A 执行 stop = true。改动二，写方：volatile 写之后有一道屏障，写缓冲区必须先排空，这次写入马上进 L1d", side: "修：volatile / 锁 / get" },
@@ -345,9 +355,11 @@ const LAYERS = [
       },
       {
         name: "重排：先写的 data 后到",
+        group: "问题二：可见性（一个写，一个读）",
+        hint: "同一个修法，还能管住先后顺序",
         lanes: ["核0 · 线程A", "缓存 / 内存", "核1 · 线程B"],
         steps: [
-          { at: ["cpu.reg", "cpu.core2"], label: "场景：A 备好 data 再通知 B", text: "要做什么：A 先写 data = 42，再写 ready = true；B 看到 ready 为 true 就去读 data。期望：B 读到 42。实际：B 可能读到 0。②–⑤ 看原因，⑥ 是修法", side: "地基：单线程结果不变就可改顺序" },
+          { at: ["cpu.reg", "cpu.core2"], label: "场景：A 备好 data 再通知 B", text: "接上一个流程：volatile 让 B 读到了 stop 的新值。可如果要传的不止一个变量呢？要做什么：A 先写 data = 42，再写 ready = true；B 看到 ready 为 true 就去读 data。期望：B 读到 42。实际：B 可能读到 0。②–⑤ 看原因，⑥ 是修法", side: "地基：单线程结果不变就可改顺序" },
           { lane: 0, cross: 1, from: "cpu.reg", to: "cache.l1d", label: "A 写两个值", text: "A 依次执行 data = 42、ready = true。这两条写互不依赖，单线程看先后无所谓，所以编译器或 CPU 可以调换它们", side: "写方：写入晚到或被换序" },
           { lane: 1, at: ["cache.l1d", "cache.l3"], label: "ready 先到", text: "结果 ready = true 先进了缓存，data = 42 还停在核 0 的写缓冲区里，或者被编译器排到了后面", side: "写方：写入晚到或被换序" },
           { lane: 1, cross: 2, from: "cache.l3", to: "cpu.core2", label: "B 读到 ready", text: "B 读到 ready = true，以为数据准备好了", side: "可见性：读到旧值或乱序" },
