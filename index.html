@@ -101,7 +101,7 @@
     }
     #layer-list {
       flex: 0 0 auto;
-      max-height: 32%;
+      max-height: 40%;
       overflow-y: auto;
       padding: 10px;
       border-bottom: 1px solid #dfd9cc;
@@ -116,8 +116,8 @@
       display: flex;
       align-items: center;
       gap: 8px;
-      padding: 8px 10px;
-      margin-bottom: 6px;
+      padding: 5px 10px;
+      margin-bottom: 4px;
       border-radius: 6px;
       background: #ffffff;
       border: 1px solid #e4dfd4;
@@ -510,9 +510,12 @@
     <div id="layer-list"></div>
     <div class="panel-header">当前图层说明</div>
     <div id="explain-wrap">
-      <div id="explain-title">第 0 课：硬件底图（未叠加图层）</div>
+      <div id="explain-title">从这里开始</div>
       <div id="explain-body">
-        点击左侧任意硬件元件可查看其 ID 与所属分组；点击顶部「放大 CPU」可切换至 CPU 内部局部视图。确认冻结后，后续每课仅在 LAYERS 末尾追加新图层。
+        <div>左边是一台计算机的主要硬件，上面每一课讲其中一部分怎么工作。</div>
+        <div><b>第一次来</b>：先点 L00 看总览，再按编号往下看。</div>
+        <div><b>每一课</b>：先看这里的说明（有「打开完整讲解」就先读讲解），再在「流程」里点播放，用 ← → 一步步看。</div>
+        <div><b>对比两课</b>：按住 Shift 再点另一课。</div>
       </div>
       <button id="btn-lesson" hidden>打开完整讲解</button>
       <div id="detail-tabs" role="tablist">
@@ -983,7 +986,7 @@
       const padX = 7;
       const pillH = fontSize + 8;
       const pillW = Math.max(28, estimateTextWidth(text, fontSize) + padX * 2);
-      const clampX = (vx) => Math.max(pillW / 2 + 8, Math.min(1600 - pillW / 2 - 8, vx));
+      const clampX = (vx) => Math.max(pillW / 2 + 54, Math.min(1546 - pillW / 2, vx));
       const clampY = (vy) => Math.max(pillH / 2 + 6, Math.min(900 - pillH / 2 - 6, vy));
 
       const yOffsets = [0, -20, 20, -40, 40, -60, 60];
@@ -1048,7 +1051,16 @@
       return d + ` L ${last.x} ${last.y}`;
     }
 
-    function computeArrowRoute(fromId, toId, label = "") {
+    // 同一组箭头里若先出现了反方向的那根，这根就错开一条道，免得两根叠成一根
+    function reverseLane(pairs, i) {
+      const [a, b] = pairs[i];
+      return pairs.slice(0, i).some(([x, y]) => x === b && y === a) ? 1 : 0;
+    }
+
+    const stepLane = (flow, i) => reverseLane(flow.steps.map((s) => [s.from, s.to]), i);
+
+    // lane = 1：折线整体往内侧错开（只影响绕行的折线，直连的箭头不变）
+    function computeArrowRoute(fromId, toId, label = "", lane = 0) {
       const nf = NODES[fromId], nt = NODES[toId];
       const p1Straight = getEdgePoint(nf, nt);
       const p2Straight = getEdgePoint(nt, nf);
@@ -1079,7 +1091,7 @@
         const gapY = Math.abs(p2Straight.y - p1Straight.y);
         const estW = estimateTextWidth(label, 11) + 14;
         // 窄水平间距的相邻框：把标签移到框外下沿或上沿的空白行距，避免压住左右框边
-        if (gapY < 20 && estW > gapX - 4) {
+        if (gapY < 20 && estW > gapX + 2) {
           const belowY = Math.max(nf.y + nf.h, nt.y + nt.h) + 14;
           const aboveY = Math.min(nf.y, nt.y) - 14;
           const belowClear = !obstacles.some((ob) => pointInBox(labelX, belowY, ob, 10));
@@ -1093,18 +1105,27 @@
       }
 
       // 遇到中间遮挡时，优先沿空白走廊走圆角折线
-      const fcx = nf.x + nf.w / 2, fcy = nf.y + nf.h / 2;
-      const tcx = nt.x + nt.w / 2, tcy = nt.y + nt.h / 2;
+      const off = lane * 16;
+      const toward = Math.sign((nt.x + nt.w / 2) - (nf.x + nf.w / 2)) || 1;
+      const fcx = nf.x + nf.w / 2 + toward * off, fcy = nf.y + nf.h / 2 + off;
+      const tcx = nt.x + nt.w / 2 - toward * off, tcy = nt.y + nt.h / 2 + off;
       const isMem = currentView === "mem";
-      const hCorridors = isMem ? [35, 872, 650] : [526, 70, 678, 868];
-      const vCorridors = isMem ? [340, 400, 768, 935, 1545] : [32, 447, 640, 805, 1145, 1555];
+      const hCorridors = (isMem ? [35, 872, 650] : [526, 70, 678, 868]).map((y) => y + lane * 24);
+      // 68 = 底图中断线（APIC → CU）贴着 CPU 左边绕行的那条竖线；再往左就出画面了
+      const vCorridors = (isMem ? [340, 400, 768, 935, 1545] : [68, 447, 640, 805, 1145, 1535]).map((x) => x + off);
+      // 错开的折线从元件边上垂直出入，不朝中心斜着连
+      const edgeTo = (n, p) => {
+        if (lane && p.y > n.y && p.y < n.y + n.h) return { x: p.x < n.x ? n.x : n.x + n.w, y: p.y };
+        if (lane && p.x > n.x && p.x < n.x + n.w) return { x: p.x, y: p.y < n.y ? n.y : n.y + n.h };
+        return getEdgePoint(n, { x: p.x, y: p.y, w: 0, h: 0 });
+      };
 
       const candidates = [];
       const evalPolyline = (midPts) => {
         const firstTarget = midPts[0];
         const lastPrev = midPts[midPts.length - 1];
-        const start = getEdgePoint(nf, { x: firstTarget.x, y: firstTarget.y, w: 0, h: 0 });
-        const end = getEdgePoint(nt, { x: lastPrev.x, y: lastPrev.y, w: 0, h: 0 });
+        const start = edgeTo(nf, firstTarget);
+        const end = edgeTo(nt, lastPrev);
         const pts = [start, ...midPts, end];
         let hits = 0, totalLen = 0;
         let bestSeg = { score: -1, mx: start.x, my: start.y };
@@ -1122,7 +1143,7 @@
           }
         }
         candidates.push({
-          score: hits * 5000 + totalLen,
+          score: hits * 5000 + totalLen + midPts.length * 80, // 长度相近时选拐弯少的
           d: roundedPolylinePath(pts, 14),
           labelX: bestSeg.mx,
           labelY: bestSeg.my
@@ -1223,10 +1244,10 @@
           drawLabelPill(labelGroup, n.x + n.w / 2, n.y - 12, note, color, 12, placedPills);
         }
 
-        (layer.arrows || []).forEach(([fromId, toId, label]) => {
+        (layer.arrows || []).forEach(([fromId, toId, label], ai, all) => {
           const nf = NODES[fromId], nt = NODES[toId];
           if (!nf || !nt) return;
-          const route = computeArrowRoute(fromId, toId, label || "");
+          const route = computeArrowRoute(fromId, toId, label || "", reverseLane(all, ai));
           arrowGroup.appendChild(svgEl("path", {
             d: route.d,
             fill: "none",
@@ -1902,7 +1923,7 @@
         const text = stepDisplayLabel(st, i);
         let ax = null, ay = null;
         if (st.from && st.to && NODES[st.from] && NODES[st.to]) {
-          const route = computeArrowRoute(st.from, st.to, st.label || "");
+          const route = computeArrowRoute(st.from, st.to, st.label || "", stepLane(flow, i));
           ax = route.labelX; ay = route.labelY;
         } else if (Array.isArray(st.at)) {
           const n = NODES[st.at.find((id) => NODES[id])];
@@ -1969,7 +1990,7 @@
       for (let i = 0; i < curIdx; i++) {
         const st = steps[i];
         if (st.from && st.to && NODES[st.from] && NODES[st.to]) {
-          const route = computeArrowRoute(st.from, st.to, "");
+          const route = computeArrowRoute(st.from, st.to, "", stepLane(flow, i));
           pastGroup.appendChild(svgEl("path", {
             d: route.d,
             fill: "none",
@@ -2003,7 +2024,7 @@
             class: "flow-active-ring"
           }));
         });
-        const route = computeArrowRoute(curStep.from, curStep.to, curStep.label || "");
+        const route = computeArrowRoute(curStep.from, curStep.to, curStep.label || "", stepLane(flow, curIdx));
         activeArrowGroup.appendChild(svgEl("path", {
           d: route.d,
           fill: "none",
@@ -2156,7 +2177,10 @@
         list.innerHTML = '<div class="empty-tip">当前为第 0 课纯硬件底图，尚未添加课程图层。确认冻结后，从 L01 起每课将在此处自动出现开关。</div>';
         return;
       }
-      LAYERS.forEach((layer, idx) => {
+      // 按编号排（L02 即使后写也排在 L04 前面）；颜色仍按它在 layers.js 里的位置取，和主图一致
+      const order = LAYERS.map((layer, idx) => ({ layer, idx }))
+        .sort((a, b) => String(a.layer.id).localeCompare(String(b.layer.id), "en", { numeric: true }));
+      order.forEach(({ layer, idx }) => {
         const color = LAYER_COLORS[idx % LAYER_COLORS.length];
         const row = document.createElement("div");
         row.className = "layer-item" + (selectedLayerId === layer.id ? " selected" : "");
