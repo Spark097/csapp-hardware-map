@@ -131,7 +131,7 @@ const LAYERS = [
         { at: ["cpu.cu"],                   label: "判断时间片",    text: "内核记账：当前进程连续跑了多久？没超过额度 → 直接返回；超过额度且有别的进程在等 → 继续下一步，切换；没人等 → 照样返回" },
         { from: "cpu.reg",  to: "mem.dram", label: "保存 A 的上下文", text: "把 CPU 里属于 A 的 PC、通用寄存器、栈指针、标志寄存器复制到 A 的结构体（task_struct），因为马上就要被 B 的值覆盖" },
         { from: "mem.dram", to: "cpu.reg",  label: "装入 B 的上下文", text: "B 是调度器选中的下一个进程。从 B 的结构体里取出它上次被打断时保存的值，装进寄存器，返回用户态，B 接着上次停下的地方运行" },
-        { from: "cpu.cu",   to: "io.timer", label: "重新倒计时",    text: "回到第 ② 步，循环往复" }
+        { from: "cpu.cu",   to: "io.timer", label: "重置",          text: "重新开始倒计时，回到第 ② 步，循环往复" }
       ]
     }],
     side: {
@@ -474,13 +474,13 @@ const LAYERS = [
     title: "指令与取指-译码-执行",
     highlight: ["cpu.pc", "cpu.cu", "cpu.alu", "cpu.reg", "cache.l1i", "cache.l1d"],
     arrows: [
-      ["cpu.pc",    "cache.l1i", "① 按 PC 取指"],
+      ["cpu.pc",    "cache.l1i", "① 取指"],
       ["cache.l1i", "cpu.cu",    "② 送进 CU 译码"],
       ["cpu.cu",    "cpu.alu",   "③ 指挥执行"],
-      ["cache.l1d", "cpu.reg",   "load 读 / store 写"]
+      ["cache.l1d", "cpu.reg",   "④ 读写"]
     ],
     notes: {
-      "cpu.pc":    "下一条指令的地址；跳转 = 改写它",
+      "cpu.pc":    "下一条指令的地址",
       "cpu.cu":    "认出指令要干什么，指挥其他部件",
       "cpu.alu":   "只算寄存器里的值",
       "cpu.reg":   "十几个，ALU 的原料和结果都放这里",
