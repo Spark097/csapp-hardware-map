@@ -437,7 +437,7 @@ const LAYERS = [
       "cpu.reg":   "一个核一刻只装一个线程的寄存器",
       "cache.l2":  "换上来的线程数据不在这里：缓存变冷",
       "mem.dram":  "平台线程栈约 1MB；虚拟线程栈放在堆上",
-      "io.nic":    "调 D365 时大部分时间在等这里"
+      "io.nic":    "调外部接口时大部分时间在等这里"
     },
     explain: "为什么学：调外部接口的任务一多，开太多线程会拖垮机器，换成虚拟线程又可能把下游打爆。① 地基：Java 平台线程就是一个 OS 线程；创建要系统调用和约 1MB 栈，切换要进内核换寄存器。② 推论一 = 线程不能随便开：用线程池少建、复用。③ 推论二 = 虚拟线程阻塞时在 JVM 里卸下，不占 OS 线程：数量不再受限，但池大小顺带的限流没了，要自己加 Semaphore。",
     terms: {
@@ -454,26 +454,26 @@ const LAYERS = [
       {
         name: "线程太多：一次切换要做什么",
         steps: [
-          { at: ["cpu.reg", "io.nic"], label: "场景：2000 个线程调 D365", text: "要做什么：8 核机器开 2000 个平台线程同时调 D365。期望：线程越多越快。实际：CPU 大量时间花在切换上，内存也被栈吃掉，吞吐反而下降。②–⑥ 看一次切换的开销，⑦ 是修法", side: "地基：Java 线程 = OS 线程" },
+          { at: ["cpu.reg", "io.nic"], label: "场景：2000 个线程调接口", text: "要做什么：8 核机器开 2000 个平台线程同时调外部接口。期望：线程越多越快。实际：CPU 大量时间花在切换上，内存也被栈吃掉，吞吐反而下降。②–⑥ 看一次切换的开销，⑦ 是修法", side: "地基：Java 线程 = OS 线程" },
           { from: "io.timer", to: "irq.ctrl", label: "定时器到点", text: "线程 A 的时间片用完，定时器发中断（和 L05a 同一个过程）", side: "切换贵：进内核 + 缓存变冷" },
           { from: "irq.ctrl", to: "cpu.cu", label: "进内核", text: "CPU 停下 A，切到内核态，由调度器决定换谁上来", side: "切换贵：进内核 + 缓存变冷" },
           { from: "cpu.reg", to: "mem.dram", label: "保存 A 的上下文", text: "A 的 PC、寄存器存进内存里 A 的结构体", side: "切换贵：进内核 + 缓存变冷" },
           { from: "mem.dram", to: "cpu.reg", label: "装入 B 的上下文", text: "从 B 的结构体取出它上次的值装进寄存器，B 接着跑", side: "切换贵：进内核 + 缓存变冷" },
           { at: ["cache.l1d", "cache.l2"], label: "B 缓存未命中", text: "B 要的数据不在这个核的 L1/L2 里（刚才装的是 A 的数据），开头一段时间都在等内存。2000 个线程轮流上核，这一步反复发生", side: "切换贵：进内核 + 缓存变冷" },
-          { at: ["cpu.reg", "cpu.core2"], label: "修：线程池复用", text: "这一步是修法，不是接着发生的事：用固定数量的线程反复取任务。计算型任务约等于核数；等待型任务约等于 核数 ×（1 + 等待时间 / 计算时间），如 8 核、等 200ms、算 2ms，约 800。这是估算，实际以测量为准，还要看连接池和 D365 能承受多少并发", side: "线程池：少建、复用" }
+          { at: ["cpu.reg", "cpu.core2"], label: "修：线程池复用", text: "这一步是修法，不是接着发生的事：用固定数量的线程反复取任务。计算型任务约等于核数；等待型任务约等于 核数 ×（1 + 等待时间 / 计算时间），如 8 核、等 200ms、算 2ms，约 800。这是估算，实际以测量为准，还要看连接池和对方能承受多少并发", side: "线程池：少建、复用" }
         ]
       },
       {
         name: "虚拟线程阻塞时发生什么",
         lanes: ["虚拟线程", "JVM 调度", "载体线程 C1"],
         steps: [
-          { at: ["cpu.reg", "mem.dram"], label: "场景：每个任务一个虚拟线程", text: "要做什么：10000 个任务，每个开一个虚拟线程去调 D365。期望：不用操心池大小。②–⑥ 看阻塞时载体线程怎么空出来，⑦ 是随之而来的新问题", side: "虚拟线程：阻塞时在 JVM 内卸下" },
+          { at: ["cpu.reg", "mem.dram"], label: "场景：每个任务一个虚拟线程", text: "要做什么：10000 个任务，每个开一个虚拟线程去调外部接口。期望：不用操心池大小。②–⑥ 看阻塞时载体线程怎么空出来，⑦ 是随之而来的新问题", side: "虚拟线程：阻塞时在 JVM 内卸下" },
           { lane: 0, cross: 2, from: "mem.dram", to: "cpu.reg", label: "V1 挂上 C1", text: "JVM 把虚拟线程 V1 挂到载体线程 C1 上。C1 是真正的 OS 线程，约等于核数那么多", side: "虚拟线程：阻塞时在 JVM 内卸下" },
-          { lane: 2, from: "cpu.reg", to: "io.nic", label: "V1 发请求", text: "V1 调 D365，要等网络响应。换成平台线程的话，C1 就这样干等着", side: "虚拟线程：阻塞时在 JVM 内卸下" },
+          { lane: 2, from: "cpu.reg", to: "io.nic", label: "V1 发请求", text: "V1 调外部接口，要等网络响应。换成平台线程的话，C1 就这样干等着", side: "虚拟线程：阻塞时在 JVM 内卸下" },
           { lane: 1, cross: 0, from: "cpu.reg", to: "mem.dram", label: "V1 栈存回堆", text: "JDK 的 IO 方法发现当前是虚拟线程：把 V1 的栈帧拷到堆上，V1 挂起。全程在 JVM 里，不进内核，所以便宜", side: "虚拟线程：阻塞时在 JVM 内卸下" },
           { lane: 1, cross: 2, from: "mem.dram", to: "cpu.reg", label: "C1 改跑 V2", text: "C1 空出来，马上接着跑虚拟线程 V2。等待不再占用 OS 线程", side: "虚拟线程：阻塞时在 JVM 内卸下" },
-          { lane: 1, from: "io.nic", to: "mem.dram", label: "V1 回队列", text: "D365 返回，V1 被放回队列；某个空闲的载体线程把它的栈拷回来，从停下的地方继续", side: "虚拟线程：阻塞时在 JVM 内卸下" },
-          { at: ["io.nic", "cpu.reg"], label: "修：Semaphore 限流", text: "这一步是修法，不是接着发生的事：用线程池时，池大小顺带限制了同时调 D365 的数量；换成虚拟线程，10000 个请求会同时打过去，触发 D365 的限流（429）或耗尽连接池。用 Semaphore(50)：acquire → 调用 → finally 里 release。另外，JDK 21–23 在 synchronized 里阻塞会钉住载体线程，用这些版本时改用 ReentrantLock", side: "限流没了：要加 Semaphore" }
+          { lane: 1, from: "io.nic", to: "mem.dram", label: "V1 回队列", text: "对方返回，V1 被放回队列；某个空闲的载体线程把它的栈拷回来，从停下的地方继续", side: "虚拟线程：阻塞时在 JVM 内卸下" },
+          { at: ["io.nic", "cpu.reg"], label: "修：Semaphore 限流", text: "这一步是修法，不是接着发生的事：用线程池时，池大小顺带限制了同时调外部接口的数量；换成虚拟线程，10000 个请求会同时打过去，触发对方的限流（429）或耗尽连接池。用 Semaphore(50)：acquire → 调用 → finally 里 release。另外，JDK 21–23 在 synchronized 里阻塞会钉住载体线程，用这些版本时改用 ReentrantLock", side: "限流没了：要加 Semaphore" }
         ]
       }
     ],
@@ -494,7 +494,7 @@ const LAYERS = [
         "创建贵：系统调用 + 约 1MB 栈": { name: "栈在内存", ids: ["mem.dram"] },
         "切换贵：进内核 + 缓存变冷": { name: "寄存器与缓存", ids: ["cpu.reg", "cache.l1d", "cache.l2"] },
         "虚拟线程：阻塞时在 JVM 内卸下": { name: "栈存回堆", ids: ["mem.dram"] },
-        "限流没了：要加 Semaphore": { name: "下游 D365", ids: ["io.nic"] }
+        "限流没了：要加 Semaphore": { name: "下游接口", ids: ["io.nic"] }
       }
     }
   },
@@ -783,7 +783,7 @@ const LAYERS = [
   },
   {
     id: "L08",
-    title: "网络：一次 D365 调用的全程",
+    title: "网络：一次接口调用的全程",
     highlight: ["cpu.cu", "mem.dram", "io.nic", "io.bus", "io.bridge", "bus.sys", "irq.ctrl"],
     arrows: [
       ["io.nic", "irq.ctrl", "包到了：中断"]
@@ -807,13 +807,13 @@ const LAYERS = [
         group: "推论一：send 返回不等于送到",
         hint: "从 Java 到网线",
         steps: [
-          { at: ["cpu.reg", "io.nic"], label: "场景：POST 一张订单", text: "要看什么过程：RestTemplate 把一张订单发给 D365，连接已经建好。数据在自己这台机器里经过哪些地方，send 在哪一步返回" },
+          { at: ["cpu.reg", "io.nic"], label: "场景：POST 一张订单", text: "要看什么过程：RestTemplate 把一张订单发给外部订单系统，连接已经建好。数据在自己这台机器里经过哪些地方，send 在哪一步返回" },
           { at: ["cpu.reg", "cpu.alu"], label: "Java 组好请求", text: "用户态：对象转成 JSON，拼上 HTTP 头，再由 TLS 加密。到这里还没碰到网络" },
           { from: "cpu.reg", to: "mem.dram", label: "拷进发送缓冲", text: "系统调用进内核，把字节复制到这个 socket 的发送缓冲。send 到这里就可以返回了，和 L07 的 write 进页缓存是一回事" },
           { at: ["cpu.cu"], label: "内核切包加头", text: "TCP 把字节切成段，加上序号和端口；IP 层再加上双方地址。没收到确认之前，发送缓冲里的数据留着，以备重传" },
           { from: "cpu.cu", to: "io.nic", label: "内核通知网卡", text: "告诉网卡：包在内存的这个位置，去取" },
           { from: "mem.dram", to: "io.nic", label: "网卡自己取包", text: "网卡用 DMA 把包读走，发到网线上。CPU 不参与搬运" },
-          { at: ["io.nic", "mem.dram"], label: "对方确认才删", text: "收到对方的 ACK，发送缓冲才腾出来。ACK 也只说明对方内核收到了，D365 有没有处理，要看 HTTP 响应" }
+          { at: ["io.nic", "mem.dram"], label: "对方确认才删", text: "收到对方的 ACK，发送缓冲才腾出来。ACK 也只说明对方内核收到了，对方程序有没有处理，要看 HTTP 响应" }
         ]
       },
       {
@@ -821,7 +821,7 @@ const LAYERS = [
         group: "推论二：等响应的线程会一直等",
         hint: "为什么必须设超时",
         steps: [
-          { at: ["cpu.reg", "io.nic"], label: "场景：等 D365 的响应", text: "接上一个流程：请求发出去了，线程调用 read 等响应。期望：几百毫秒后拿到结果。实际：如果响应丢了、对方卡住，线程可能永远等下去。②–⑥ 是正常过程，⑦ 是响应没来的情况，⑧ 是修法" },
+          { at: ["cpu.reg", "io.nic"], label: "场景：等对方的响应", text: "接上一个流程：请求发出去了，线程调用 read 等响应。期望：几百毫秒后拿到结果。实际：如果响应丢了、对方卡住，线程可能永远等下去。②–⑥ 是正常过程，⑦ 是响应没来的情况，⑧ 是修法" },
           { from: "cpu.reg", to: "mem.dram", label: "缓冲空，线程下核", text: "接收缓冲里没有数据，线程保存上下文、让出 CPU。线程池里的这个线程就这么占着" },
           { from: "io.nic", to: "mem.dram", label: "网卡写进内存", text: "响应包到了，网卡用 DMA 直接写进内核预先准备好的缓冲区" },
           { from: "io.nic", to: "irq.ctrl", label: "网卡发中断", text: "通知 CPU 有包到了。流量大时内核会改成一次处理一批，免得中断太多" },
