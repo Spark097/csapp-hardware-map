@@ -93,9 +93,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
           return { want, ok: [...document.querySelectorAll("#layer-flow text")].some((t) => t.textContent === want) };
         });
         if (!shown.ok) errors.push(`${fTag} 第 ${si + 1} 步「${shown.want}」在主图上看不到`);
-        // 流程标签压住元件名称
+        // 流程标签压住元件名称（.node-id 平时透明，鼠标悬停才显示，不算）
         const covered = await page.evaluate(() => {
-          const nodeTexts = [...document.querySelectorAll("#layer-nodes text")].map((t) => ({ text: t.textContent, b: t.getBBox() })).filter((x) => x.b.width > 0);
+          const nodeTexts = [...document.querySelectorAll("#layer-nodes text:not(.node-id)")].map((t) => ({ text: t.textContent, b: t.getBBox() })).filter((x) => x.b.width > 0);
           const pills = [...document.querySelectorAll("#layer-flow rect")].map((r) => r.getBBox()).filter((b) => b.width > 0 && b.height < 40);
           const hits = [];
           nodeTexts.forEach((n) => pills.forEach((c) => {
