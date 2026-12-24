@@ -318,6 +318,26 @@ if (!Array.isArray(layers)) {
   });
 }
 
+// 完整讲解：键必须是已有图层，[[flow:N]] 必须指向存在的流程，每课都应有讲解
+const lessonsPath = path.join(path.dirname(layersPath), "lessons.js");
+if (Array.isArray(layers) && fs.existsSync(lessonsPath)) {
+  let lessons = {};
+  try {
+    lessons = vm.runInNewContext(`${fs.readFileSync(lessonsPath, "utf8")}\n;LESSONS;`, {});
+  } catch (e) {
+    errors.push(`lessons.js 语法错误：${e.message}`);
+  }
+  for (const [id, md] of Object.entries(lessons)) {
+    const layer = layers.find((l) => l && l.id === id);
+    if (!layer) { errors.push(`lessons.js 的 "${id}" 没有对应图层`); continue; }
+    const used = [...md.matchAll(/^\[\[flow:(\d+)\]\]\s*$/gm)].map((m) => Number(m[1]));
+    const total = (layer.flows || []).length;
+    used.filter((n) => n >= total).forEach((n) => errors.push(`讲解 ${id} 引用了不存在的流程 [[flow:${n}]]`));
+    for (let n = 0; n < total; n++) if (!used.includes(n)) warnings.push(`讲解 ${id} 没有引用流程 ${n}「${layer.flows[n].name}」`);
+  }
+  layers.forEach((l) => { if (l && l.id && !lessons[l.id]) warnings.push(`图层 ${l.id} 还没有完整讲解`); });
+}
+
 if (warnings.length > 0) {
   console.warn(`[WARN] 共 ${warnings.length} 条提醒（不阻止提交）：`);
   warnings.forEach((msg) => console.warn(`  - ${msg}`));
