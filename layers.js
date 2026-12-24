@@ -35,7 +35,7 @@ const LAYERS = [
       "io.timer": "时间片的来源",
       "io.ssd": "设备统一抽象为「文件」"
     },
-    explain: "一套硬件同时跑几十个程序，OS 靠三个抽象让每个程序以为自己独占整机。① 文件：所有 I/O 设备都统一成字节流（open/read/write/close）。② 虚拟内存：MMU+TLB 把虚拟地址翻译成 DRAM 的物理地址；要访问的页不在内存时触发缺页，由 OS 从磁盘调入。③ 进程：内核在时钟中断、系统调用或 I/O 阻塞时保存当前的 PC 和寄存器，换上另一个进程的。三者关系：进程 ⊃ 虚拟内存 ⊃ 文件。",
+    explain: "一套硬件跑几十个程序，OS 用三个抽象让每个程序以为独占整机。① 文件：所有 I/O 设备都统一成字节流（open/read/write/close）。② 虚拟内存：MMU 和 TLB 把虚拟地址翻译成物理地址；页不在内存时触发缺页，由 OS 补上。③ 进程：内核在时钟中断、系统调用或 I/O 阻塞时保存当前的 PC 和寄存器，换上另一个进程的。三者关系：进程 ⊃ 虚拟内存 ⊃ 文件。",
     side: {
       nodes: ["进程", "处理器", "虚拟内存", "主存", "文件", "I/O 设备"],
       edges: [
@@ -77,7 +77,35 @@ const LAYERS = [
       "周期": "CPU 时钟的一拍，所有零件都按这个节拍推进。3GHz 主频下 1 个周期 ≈ 0.33ns。用周期衡量延迟，看的是 CPU 因此少干了多少拍活。内存延迟按纳秒算几十年变化不大，CPU 却越来越快，所以折算成周期越来越多，缓存也越来越重要。",
       "缓存行 64B": "缓存的搬运单位。太小：空间局部性用不上，标签开销大；太大：未命中代价高、浪费空间、容易伪共享。64B 正好等于 DDR 内存一次突发传输的数据量。"
     },
-    lab: { task: "按行 vs 按列遍历 int[10000][10000]", result: null },
+    flows: [
+      {
+        name: "读 a[0]：一级级往外找",
+        group: "推论一：常用的放近处",
+        hint: "未命中一次有多贵",
+        steps: [
+          { at: ["cpu.reg", "mem.dram"], label: "场景：第一次读 a[0]", text: "要看什么过程：程序刚开始遍历数组，a[0] 从没读过，只在 DRAM 里。CPU 要等多久才能拿到，拿到之后 a[1] 又要多久" },
+          { from: "cpu.reg", to: "cache.l1d", label: "查 L1：没有", text: "先查最近的 L1，约 4 周期。没有" },
+          { from: "cache.l1d", to: "cache.l2", label: "查 L2：没有", text: "再查 L2，约 12 周期。也没有" },
+          { from: "cache.l2", to: "cache.l3", label: "查 L3：没有", text: "再查所有核共用的 L3，约 40 周期。还是没有" },
+          { from: "cache.l3", to: "mem.dram", label: "去 DRAM 取", text: "经内存控制器 IMC 去 DRAM，约 200 周期。这段时间够 CPU 算几百次加法" },
+          { from: "mem.dram", to: "cache.l1d", label: "搬回一整行 64B", text: "不只搬 a[0] 的 4 字节，而是 a[0]～a[15] 整整 64 字节，沿路各级缓存也留一份（具体留在哪几级，各型号不同）" },
+          { from: "cache.l1d", to: "cpu.reg", label: "a[1] 直接命中", text: "a[0] 交给寄存器。接着读 a[1]～a[15]，全在 L1 里，每个约 4 周期。一次贵的换来 15 次便宜的" }
+        ]
+      },
+      {
+        name: "按列遍历：几乎次次未命中",
+        group: "推论二：访问顺序决定快慢",
+        hint: "同样的计算量，慢几十倍",
+        steps: [
+          { at: ["cache.l1d", "mem.dram"], label: "场景：按列求和", text: "接上一个流程：搬回来的 16 个数，按行走全用得上。要做什么：int[10000][10000] 求和，外层走列、内层走行。期望：计算量一样，时间也差不多。实际：慢几十倍。②–⑤ 看原因，⑥ 是修法" },
+          { from: "mem.dram", to: "cache.l1d", label: "取 a[0][0] 那行", text: "搬回 a[0][0]～a[0][15]，这次只用第一个" },
+          { from: "mem.dram", to: "cache.l1d", label: "取 a[1][0] 那行", text: "下一个是 a[1][0]，在 40KB 以外，刚才那行里没有，又要取一次，又只用 4 字节" },
+          { at: ["cache.l1d"], label: "旧行被挤出去", text: "走完一列要取 10000 行，约 640KB，L1 只有几十 KB，早先取的都被挤掉了" },
+          { from: "mem.dram", to: "cache.l1d", label: "a[0][1] 又得取", text: "回到第二列，a[0][1] 本来在第 ② 步搬过来了，现在已经不在 L1，又要往外找" },
+          { at: ["cache.l1d", "mem.dram"], label: "修：交换两层循环", text: "这一步是修法，不是接着发生的事。让最里层的循环走连续的地址。实测 Java 从约 1800ms 降到约 35ms" }
+        ]
+      }
+    ],
     side: {
       nodes: ["访问 a[0]", "未命中：取 a[0..15] 整行", "a[1..15] 全部命中", "按列：a[0][0] → a[1][0]", "跨 40KB，换一行", "几乎次次未命中"],
       edges: [
@@ -113,7 +141,6 @@ const LAYERS = [
       "io.timer":  "保证内核一定能收回 CPU"
     },
     explain: "PC 本来由程序自己控制。异常（中断、陷阱、故障、终止）让硬件按编号查异常表，把 PC 强行改成内核处理程序的地址，同时切到内核态。系统调用是用户态进入内核的受控入口。内核在定时器中断或进程等待 I/O 时，保存当前进程的 PC 和寄存器，再换上另一个进程的，这就是上下文切换。主要代价是缓存被污染。",
-    lab: { task: "两个 yes 抢同一个核，观察 ctxt_switches", result: null },
     terms: {
       "用户态 / 内核态": "CPU 内部的一个状态位（x86 的 CPL：0 为内核态，3 为用户态）。CU 拦截用户态的特权指令，MMU 拦截用户态对内核页的访问。进入内核态的唯一途径是异常。",
       "系统调用": "程序主动触发的陷阱，是用户态请内核办事的受控入口。",
@@ -123,6 +150,7 @@ const LAYERS = [
     flows: [{
       name: "定时器中断 → 进程切换",
       steps: [
+        { at: ["cpu.pc", "io.timer"], label: "场景：A 是死循环", text: "要看什么过程：进程 A 在跑一个死循环，从不让出 CPU，PC 一直在它手里。内核自己没在运行，怎么把 CPU 抢回来，换成进程 B" },
         { from: "cpu.cu",   to: "io.timer", label: "设定间隔",      text: "开机时内核设置定时器：每 4ms 响一次" },
         { from: "io.timer", to: "irq.ctrl", label: "发中断",        text: "倒计时到 0。此刻 CPU 上正在运行的进程记为 A（被打断的一方）" },
         { from: "irq.ctrl", to: "cpu.cu",   label: "通知 CPU",      text: "中断编号是 32" },
@@ -130,8 +158,9 @@ const LAYERS = [
         { from: "mem.dram", to: "cpu.pc",   label: "跳转",          text: "PC = 时钟处理程序的地址，切到内核态" },
         { at: ["cpu.cu"],                   label: "判断时间片",    text: "内核记账：当前进程连续跑了多久？没超过额度 → 直接返回；超过额度且有别的进程在等 → 继续下一步，切换；没人等 → 照样返回" },
         { from: "cpu.reg",  to: "mem.dram", label: "保存 A 的上下文", text: "把 CPU 里属于 A 的 PC、通用寄存器、栈指针、标志寄存器复制到 A 的结构体（task_struct），因为马上就要被 B 的值覆盖" },
+        { from: "mem.dram", to: "cpu.mmu",  label: "换成 B 的页表", text: "把页表寄存器（x86 的 CR3）改成 B 的页表地址，从此同一个虚拟地址指向 B 的物理内存（L06）。如果 B 和 A 是同一个进程的两个线程，页表相同，这一步省掉" },
         { from: "mem.dram", to: "cpu.reg",  label: "装入 B 的上下文", text: "B 是调度器选中的下一个进程。从 B 的结构体里取出它上次被打断时保存的值，装进寄存器，返回用户态，B 接着上次停下的地方运行" },
-        { from: "cpu.cu",   to: "io.timer", label: "重置",          text: "重新开始倒计时，回到第 ② 步，循环往复" }
+        { from: "cpu.cu",   to: "io.timer", label: "重置",          text: "重新开始倒计时，回到第 ③ 步，循环往复" }
       ]
     }],
     side: {
@@ -160,7 +189,6 @@ const LAYERS = [
       "cpu.mmu":  "exec 后换成新的页表"
     },
     explain: "Unix 把创建进程拆成两步：fork 复制自己（寄存器、地址空间、文件表），父子进程从同一个 PC 返回，只有 rax 不同；exec 丢掉地址空间、换成新程序，PID 不变。两步之间，子进程可以先做好重定向等准备。进程 exit 后只留下 PID 和退出码，成为僵尸，等父进程 waitpid 取走后才彻底消失。",
-    lab: { task: "fork 打印两次；用 ps 观察 Z 状态的僵尸进程", result: null },
     terms: {
       "fork":     "复制当前进程。调用一次返回两次：父进程得到子进程 PID，子进程得到 0。依靠写时复制（L06）所以很快。",
       "execve":   "在当前进程里换成另一个程序：地址空间重建，PC 指向新程序入口，PID 不变；成功时不会返回。",
@@ -170,6 +198,7 @@ const LAYERS = [
     flows: [{
       name: "shell 执行 ls -l",
       steps: [
+        { at: ["cpu.pc", "cpu.reg"],      label: "场景：敲下 ls -l", text: "要看什么过程：你在 shell 里敲 ls -l 回车。ls 是另一个程序，shell 怎么把它跑起来，跑完又怎么回到提示符。②–④ 复制出子进程，⑤–⑦ 换成 ls，⑧–⑩ 等它结束并收尸", side: "shell（PID 100）" },
         { at: ["cpu.pc", "cpu.cu"],       label: "fork",        text: "shell 调用 fork，通过陷阱进入内核",                side: "shell（PID 100）" },
         { from: "cpu.reg", to: "mem.dram", label: "复制上下文", text: "复制寄存器、文件表；地址空间共享，写时才复制",    side: "shell（PID 100）" },
         { at: ["cpu.reg"],                label: "返回两次",    text: "同一个 PC；rax：父进程 = 子 PID，子进程 = 0",    side: "子进程 101：shell 代码" },
@@ -212,16 +241,16 @@ const LAYERS = [
       "io.periph": "Ctrl+C 从这里开始"
     },
     explain: "信号是内核通知进程的渠道。发送信号，就是在目标进程的结构体里把对应编号的待处理位置 1；进程每次即将从内核返回用户态时，内核检查这些位，有待处理的信号就先执行默认动作、忽略，或者跳到自定义处理函数。SIGKILL 和 SIGSTOP 无法拦截。SIGTERM 可以拦截，JVM 收到后会执行 shutdown hook。同种信号不排队。",
-    lab: { task: "Ctrl+C / kill -TERM / kill -KILL，分别看 shutdown hook 是否执行", result: null },
     terms: {
       "信号": "内核发给进程的一个编号通知。发送 = 把待处理位置 1；接收 = 返回用户态前检查这些位。",
       "SIGTERM 与 SIGKILL": "TERM 可以拦截，用于优雅退出（会执行 shutdown hook）；KILL 由内核直接终止进程，进程的任何代码都不会运行。",
       "不排队": "待处理状态只是一个位，同种信号来多次也只处理一次。所以 SIGCHLD 的处理函数要循环调用 waitpid。"
     },
     flows: [{
-      name: "按下 Ctrl+C → Java 程序优雅退出",
+      name: "Ctrl+C 让 Java 优雅退出",
       lanes: ["键盘 / 终端", "内核", "Java 进程"],
       steps: [
+        { at: ["io.periph", "cpu.pc"], label: "场景：按 Ctrl+C 停掉 Java", text: "要看什么过程：一个 Java 程序正在终端里运行，你按下 Ctrl+C。期望：它先关连接、刷日志，再退出。键盘上的一次按键，怎么变成 JVM 里 shutdown hook 的执行" },
         { lane: 0, cross: 1, from: "io.periph", to: "irq.ctrl", label: "按下 Ctrl+C", text: "键盘产生中断" },
         { lane: 1,           from: "irq.ctrl",  to: "cpu.cu",   label: "进入内核",    text: "终端驱动认出 Ctrl+C，确定当前的前台进程" },
         { lane: 1,           from: "cpu.cu",    to: "mem.dram", label: "发送信号",    text: "在 Java 进程的结构体里把 SIGINT 的待处理位置 1" },
@@ -524,6 +553,347 @@ const LAYERS = [
           { from: "cpu.cu", to: "cpu.pc", label: "CU 改写 PC", text: "标志显示 i < 3，CU 把循环开头的地址写进 PC。跳转指令做的全部事情就是这一件" },
           { at: ["cpu.pc", "cache.l1i"], label: "按新 PC 取指", text: "下一次取指按新的 PC，取到的是循环体第一条指令，循环又跑一遍。等 i 到 3，标志变了，jl 不改 PC，PC 照常往下，走出循环" },
           { at: ["irq.ctrl", "cpu.pc"], label: "谁都能改 PC", text: "推广：if/else 是条件跳转；方法调用 call 先把返回地址压栈再改 PC，return 从栈里取回地址写进 PC；中断和异常是硬件强行改 PC（L05a）。CPU 自己永远只做一件事：按 PC 取下一条" }
+        ]
+      }
+    ]
+  },
+  {
+    id: "L01",
+    title: "数据表示：整数溢出与浮点误差",
+    highlight: ["cpu.reg", "cpu.alu", "cache.l1d", "mem.dram"],
+    arrows: [
+      ["cache.l1d", "cpu.reg", "① 读"],
+      ["cpu.reg", "cpu.alu", "② 算"]
+    ],
+    notes: {
+      "cpu.reg": "只有 0 和 1，没有「类型」",
+      "cpu.alu": "位数固定，装不下就丢",
+      "mem.dram": "int 占 4 字节，double 占 8 字节"
+    },
+    explain: "为什么学：金额对不上、数量突然变负，都不是程序逻辑错，是数的存法决定的。① 地基：硬件只存固定位数的 0 和 1，含义由使用它的指令决定。② 推论一 = 位数固定，整数会绕回：最大的 int 加 1 变成最小的负数，用 long 或 addExact。③ 推论二 = 二进制小数写不尽 0.1：存进去就是近似值，金额用 BigDecimal 或整数分。",
+    terms: {
+      "补码": "有符号整数的存法：最高位的权重是负的（int 是 −2³¹），其余位照常。好处是加法器不用区分正负，同一套电路都能算。",
+      "溢出": "结果超出位数能表示的范围，多出来的高位被丢掉。Java 的 int 溢出不报错，直接绕回。",
+      "IEEE 754": "浮点数标准：符号 + 指数 + 尾数，相当于二进制的科学记数法。double 的有效位是 53 位，约 15～17 位十进制。",
+      "BigDecimal": "Java 的十进制精确小数：一个大整数加一个小数点位置，由软件计算，比 double 慢，但十进制小数存得准。Oracle 的 NUMBER 也是十进制存法。"
+    },
+    flows: [
+      {
+        name: "int 最大值加 1 变负数",
+        group: "推论一：位数固定，会绕回",
+        hint: "溢出时硬件不报错",
+        steps: [
+          { at: ["cpu.reg", "cpu.alu"], label: "场景：2147483647 + 1", text: "要做什么：累计数量的 int 变量已经到了最大值，再加 1。期望：2147483648。实际：−2147483648，而且没有任何异常。②–⑤ 看原因，⑥ 是修法" },
+          { from: "cache.l1d", to: "cpu.reg", label: "读到 0111…1", text: "最大的 int 是 0 后面跟 31 个 1。最高位是 0，所以是正数" },
+          { from: "cpu.reg", to: "cpu.alu", label: "ALU 加 1", text: "ALU 按位相加，一路进位到最高位，得到 1000…0。它只管算位，不知道这个数代表什么" },
+          { at: ["cpu.alu"], label: "只留 32 位", text: "int 加法只保留 32 位结果。标志寄存器里记下了「溢出」，但 Java 编译出的代码不去看它，所以没有报错" },
+          { from: "cpu.alu", to: "cpu.reg", label: "读成负数", text: "补码规定最高位的权重是 −2³¹，所以 1000…0 被解释成 −2147483648。位没有错，是这 32 位装不下正确答案" },
+          { at: ["cpu.reg", "cpu.alu"], label: "修：long 或 addExact", text: "这一步是修法，不是接着发生的事。范围可能超 21 亿就用 long；必须发现溢出时用 Math.addExact，它会检查溢出并抛 ArithmeticException" }
+        ]
+      },
+      {
+        name: "0.1 + 0.2 不等于 0.3",
+        group: "推论二：0.1 存不准",
+        hint: "误差在存的时候就有了",
+        steps: [
+          { at: ["cpu.reg", "cpu.alu"], label: "场景：0.1 + 0.2", text: "接上一个流程：那里是数太大装不下，这里是小数写不尽。要做什么：用 double 算 0.1 + 0.2。期望：0.3。实际：0.30000000000000004。②–⑤ 看原因，⑥ 是修法" },
+          { at: ["mem.dram"], label: "0.1 已是近似值", text: "0.1 写成二进制是无限循环小数，就像 1/3 写成十进制。double 只留 53 位有效位，所以还没开始算，存进去的已经是 0.1000000000000000055…" },
+          { from: "cache.l1d", to: "cpu.reg", label: "读进两个近似值", text: "两个近似值读进寄存器。浮点数用的是另一组寄存器和运算单元，底图没有单独画，这里用寄存器组和 ALU 代表" },
+          { from: "cpu.reg", to: "cpu.alu", label: "对齐后相加", text: "像科学记数法一样先对齐指数，再加尾数" },
+          { from: "cpu.alu", to: "cpu.reg", label: "再舍入一次", text: "和也要收回 53 位，又舍入一次。最后落在比 0.3 大一点点的那个 double 上，打印出来就露馅了" },
+          { at: ["cpu.reg", "mem.dram"], label: "修：BigDecimal 用字符串", text: "这一步是修法，不是接着发生的事。金额用 new BigDecimal(\"0.1\")，不要写 new BigDecimal(0.1)，后者会把误差原样抄进来。比较大小用 compareTo，因为 equals 认为 1.0 和 1.00 不同" }
+        ]
+      }
+    ]
+  },
+  {
+    id: "L03",
+    title: "编译、链接与加载",
+    view: "mem",
+    highlight: ["io.ssd", "vm.text", "vm.data", "vm.mmap", "vm.stack", "cpu.pc", "pm.pagetable"],
+    arrows: [
+      ["io.ssd", "vm.text", "代码段来自文件"],
+      ["io.ssd", "vm.mmap", "共享库来自文件"]
+    ],
+    notes: {
+      "io.ssd": "可执行文件：指令 + 数据 + 入口地址",
+      "vm.data": "全局变量，地址链接时排好",
+      "cpu.pc": "第一个值由内核填"
+    },
+    explain: "为什么学：找不到符号、缺 so、NoSuchMethodError，都是「名字没对上地址」。① 地基：CPU 只认地址，源码里写的是名字。② 推论一 = 得有人把名字换成地址：编译器各文件单独翻译，跨文件的先留空，链接器拼到一起再填上。③ 推论二 = 得有人把文件变成进程：exec 只登记映射关系，用到哪页才读哪页，最后把入口地址写进 PC。",
+    terms: {
+      "目标文件": "编译单个源文件的结果（.o）。已经是机器指令，但跨文件的地址还空着。",
+      "符号": "函数名、全局变量名。目标文件里的符号表记着「我有哪些」和「我缺哪些」。",
+      "重定位": "链接器把留空的地址填上的动作。",
+      "ELF": "Linux 可执行文件的格式。文件头写着入口地址，以及哪一段映射到哪个虚拟地址。",
+      "动态链接": "共享库（.so）不拷进程序，运行时才映射进来、再对上地址。好处是多个程序共用一份代码。"
+    },
+    flows: [
+      {
+        name: "exec：文件变成进程",
+        group: "文件变成进程",
+        hint: "接上 L05b 的 exec 那一步",
+        steps: [
+          { at: ["io.ssd", "cpu.pc"], label: "场景：exec 一个程序", text: "L05b 里 exec 只用了一步：丢掉旧地址空间，换成新程序。要看什么过程：磁盘上的一个文件，怎么变成 CPU 正在跑的指令。②–⑧ 逐步拆开" },
+          { from: "io.ssd", to: "pm.kernel", label: "内核读文件头", text: "内核先读 ELF 头：入口地址是多少，哪一段是代码，哪一段是数据，各放到哪个虚拟地址" },
+          { from: "pm.kernel", to: "pm.pagetable", label: "内核登记映射", text: "内核记下「代码段对应文件的这一段」「数据段对应那一段」，换上新的页表。注意这时没有把程序内容读进内存，所以几百 MB 的程序也能立刻启动" },
+          { from: "pm.kernel", to: "vm.stack", label: "内核放好参数", text: "建一个新栈，把命令行参数和环境变量放上去。main 的 args 就来自这里" },
+          { from: "pm.kernel", to: "vm.mmap", label: "映射动态链接器", text: "文件头里写着要用哪个动态链接器（ld-linux），内核把它也映射进来" },
+          { from: "pm.kernel", to: "cpu.pc", label: "内核写 PC", text: "动态链接的程序，PC 先指向动态链接器；静态的直接指向程序入口。「PC 的第一个值从哪来」，答案就是这一步" },
+          { from: "vm.mmap", to: "cpu.pc", label: "装好库再跳入口", text: "动态链接器在用户态运行：映射 libc 等共享库，对上地址，然后跳到程序入口 _start，由它调用 main" },
+          { from: "io.ssd", to: "pm.atext", label: "用到才读代码页", text: "CPU 去取 main 的第一条指令，发现这一页不在内存，触发缺页，内核这时才把它从磁盘读进来（L06 详讲）。没执行到的代码可能一直不读" }
+        ]
+      },
+      {
+        name: "调用共享库里的函数",
+        group: "名字换成地址",
+        hint: "运行时才知道地址，怎么调",
+        steps: [
+          { at: ["vm.text", "vm.mmap"], label: "场景：程序调用 printf", text: "接上一个流程：libc 映射到哪个地址，每次运行都可能不同。要看什么过程：代码段是只读的，链接时又不知道 printf 在哪，那 call 该跳到哪里" },
+          { from: "vm.text", to: "vm.data", label: "代码先查地址表", text: "编译出来的代码不直接写死地址，而是去数据区的一张表（GOT）里取。多查一次表，代码段就能保持只读、多进程共用" },
+          { from: "vm.mmap", to: "vm.data", label: "链接器填地址", text: "动态链接器按名字在 libc 里找到 printf，把真实地址写进表里。可以在启动时全部填好，也可以第一次调用时才填，由编译选项决定" },
+          { from: "vm.data", to: "cpu.pc", label: "PC 跳进 libc", text: "从表里取出地址写进 PC，开始执行 printf。调用方法就是改写 PC（L02）" },
+          { at: ["vm.data", "vm.mmap"], label: "对不上就报错", text: "如果按名字找不到，程序起不来或调用时失败。Java 里的 NoSuchMethodError 是同一类问题：编译时用的 jar 有这个方法，运行时加载的 jar 没有" }
+        ]
+      }
+    ]
+  },
+  {
+    id: "L06",
+    title: "虚拟内存：地址翻译与缺页",
+    view: "mem",
+    highlight: ["cpu.tlb", "cpu.mmu", "pm.pagetable", "vm.heap", "pm.aheap"],
+    arrows: [
+      ["cpu.mmu", "cpu.tlb", "① 先查"],
+      ["cpu.mmu", "pm.pagetable", "② 没有再查页表"],
+      ["vm.heap", "pm.aheap", "同一页的两个地址"]
+    ],
+    notes: {
+      "cpu.tlb": "最近用过的翻译结果",
+      "cpu.mmu": "每次读写内存都经过它",
+      "pm.pagetable": "虚拟页 → 物理页框"
+    },
+    explain: "为什么学：-Xmx 设了 2G 为什么没占 2G，fork 为什么快，答案都在这里。① 地基：程序用的全是虚拟地址，MMU 按 4KB 一页查页表换成物理地址。② 推论一 = 每次访存都要查表：表在内存里太慢，用 TLB 缓存翻译结果。③ 推论二 = 页表项可以先空着：用到才触发缺页，内核再补，按需分配、写时复制、mmap 都靠它。",
+    terms: {
+      "页 / 页框": "虚拟内存按 4KB 切成页，物理内存按 4KB 切成页框。页表记录哪一页放在哪个页框。",
+      "页表": "每个进程一份，放在 DRAM 里，由内核填写、MMU 读取。x86-64 是四级，像多级目录，没用到的部分不用建。",
+      "缺页": "要访问的页在页表里无效或权限不够，CPU 触发故障进内核。内核补好后，重新执行刚才那条指令，程序毫无察觉。",
+      "RSS 与 VSZ": "VSZ 是登记过的虚拟内存大小，RSS 是真正占用的物理内存。看内存够不够要看 RSS。",
+      "写时复制": "fork 后父子共用同一批物理页，都标成只读；谁先写，内核就给谁单独复制那一页。",
+      "段错误": "访问的地址根本没登记过，内核补不了，就给进程发 SIGSEGV。"
+    },
+    flows: [
+      {
+        name: "一次读内存的地址翻译",
+        group: "推论一：每次访存都要翻译",
+        hint: "正常情况，全由硬件完成",
+        steps: [
+          { at: ["vm.heap", "pm.aheap"], label: "场景：读 order.count", text: "L02 里说「按地址去 L1d 读 count」，那个地址其实是虚拟地址。要看什么过程：虚拟地址怎么换成物理地址。先看 TLB 里没有的情况" },
+          { from: "cpu.reg", to: "cpu.mmu", label: "交出虚拟地址", text: "地址分两截：高位是第几页，低 12 位是页内第几个字节（4KB = 2¹²）。只有页号需要翻译，页内位置不变" },
+          { from: "cpu.mmu", to: "cpu.tlb", label: "MMU 查 TLB", text: "TLB 存着最近用过的「页号 → 页框号」。这次没有，叫 TLB 未命中" },
+          { from: "cpu.mmu", to: "pm.pagetable", label: "MMU 查页表", text: "页表在 DRAM 里，MMU 自己去查，x86-64 最多要读四次内存。这一步是硬件做的，不进内核" },
+          { from: "pm.pagetable", to: "cpu.tlb", label: "结果存进 TLB", text: "下次再访问这一页就不用查页表。一项管 4KB，所以连续访问一整页只需要查一次" },
+          { from: "cpu.mmu", to: "pm.aheap", label: "用物理地址去读", text: "页框号拼上原来的低 12 位，就是物理地址，再按 L04 的路线查缓存、查内存" },
+          { from: "pm.aheap", to: "cpu.reg", label: "数据进寄存器", text: "程序只看到「读到了 count」，中间的翻译完全不可见。TLB 命中时，③ 之后直接到 ⑥" }
+        ]
+      },
+      {
+        name: "第一次写一页：缺页",
+        group: "推论二：页表项可以先空着",
+        hint: "为什么 -Xmx2g 不等于占 2G",
+        steps: [
+          { at: ["vm.heap", "pm.pagetable"], label: "场景：第一次写新的页", text: "接上一个流程：那里页表项是填好的。要看什么过程：JVM 向内核要了 2G 堆，内核只登记了范围，没给物理内存。现在第一次往其中一页写数据" },
+          { from: "cpu.mmu", to: "pm.pagetable", label: "页表项是空的", text: "TLB 没有，查页表，发现这一项无效" },
+          { from: "cpu.mmu", to: "pm.kernel", label: "触发缺页故障", text: "CPU 停下这条指令，进内核（L05a 讲的「故障」）。PC 保存的就是这条指令的地址" },
+          { from: "pm.kernel", to: "pm.aheap", label: "内核给一个页框", text: "内核先查登记表：这个地址在堆的范围内，合法。于是找一个空闲页框，清零后分给它。如果不合法，就发 SIGSEGV" },
+          { from: "pm.kernel", to: "pm.pagetable", label: "内核填页表项", text: "写上「这一页 → 那个页框，可读可写」" },
+          { at: ["cpu.pc"], label: "重新执行原指令", text: "返回用户态，PC 还指着刚才那条写指令，再来一遍。程序不知道自己停过" },
+          { from: "cpu.mmu", to: "pm.aheap", label: "这次写成功", text: "RSS 增加 4KB。所以物理内存是一页一页用出来的，不是申请时给的" },
+          { from: "io.ssd", to: "pm.atext", label: "文件页要读磁盘", text: "补充：如果缺的是代码或 mmap 的文件，内核还要先从磁盘读。这种叫主缺页，慢得多；前面那种不读磁盘的叫次缺页" }
+        ]
+      },
+      {
+        name: "fork 的写时复制",
+        group: "推论二：页表项可以先空着",
+        hint: "fork 大进程也很快的原因",
+        steps: [
+          { at: ["pm.aheap", "pm.pagetable"], label: "场景：A fork 出 B", text: "接上一个流程：缺页让内核有机会「用到再办」。要看什么过程：A 占了几个 G，fork 出子进程 B 却很快返回，因为数据根本没复制。这里 A 是父进程，B 是子进程" },
+          { from: "pm.kernel", to: "pm.pagetable", label: "只复制页表", text: "B 的页表照抄 A 的，两边指向同一批物理页，并且都改成只读" },
+          { at: ["pm.aheap"], label: "两边共用一页", text: "只读不写时，A 和 B 一直共用。如果 B 马上 exec，这些页一页都不用复制" },
+          { from: "cpu.mmu", to: "pm.kernel", label: "B 写，触发故障", text: "B 往这一页写，页表写着只读，触发故障进内核。内核一查，这是写时复制，不是真的越权" },
+          { from: "pm.aheap", to: "pm.bpage", label: "内核复制这一页", text: "只复制这 4KB，其他页继续共用" },
+          { from: "pm.kernel", to: "pm.pagetable", label: "改 B 的页表", text: "B 的这一页改指向新页框，可写。重新执行后写成功。同一个虚拟地址，A 和 B 从此看到不同的值" }
+        ]
+      }
+    ]
+  },
+  {
+    id: "L07",
+    title: "系统 I/O 与文件",
+    highlight: ["cpu.cu", "mem.dram", "io.dma", "io.ssd", "irq.ctrl", "io.bus", "io.bridge", "bus.sys"],
+    arrows: [
+      ["io.ssd", "irq.ctrl", "③ 完成后发中断"]
+    ],
+    notes: {
+      "cpu.cu": "① 系统调用进内核",
+      "mem.dram": "页缓存在这里：文件内容的内存副本",
+      "io.dma": "② 搬数据，不占 CPU",
+      "bus.sys": "数据从 I/O 区到内存走这条路"
+    },
+    explain: "为什么学：写文件慢、断电丢数据、读第二遍变快，都能从这里推出来。① 地基：设备归内核管，程序只能用系统调用；磁盘比内存慢上千倍。② 推论一 = 读文件先看页缓存：没有才读盘，等的时候线程让出 CPU，DMA 搬数据。③ 推论二 = write 返回只表示写进了页缓存：要保证落盘得 fsync，要少进内核就攒一批再写。",
+    terms: {
+      "文件描述符": "进程里的一个小整数，指向内核里打开的文件。0、1、2 是标准输入、输出、错误。socket 也是一个文件描述符。",
+      "页缓存": "内核用空闲内存存的文件内容。读过的、写过的都在里面，内存紧张时可以回收，所以 free 命令里 buff/cache 很大是正常的。",
+      "DMA": "由设备直接读写内存，CPU 只下命令、收中断。现代 PCIe 设备（NVMe、网卡）自带 DMA 引擎，底图把它单独画成一个框。",
+      "脏页": "页缓存里已修改、还没写回磁盘的页。内核稍后统一写回。",
+      "fsync": "要求把某个文件的脏页写到磁盘后才返回。Java 里是 FileChannel.force(true)。"
+    },
+    flows: [
+      {
+        name: "read：第一次读一个文件",
+        group: "推论一：先看页缓存",
+        hint: "线程等的时候，CPU 在干别的",
+        steps: [
+          { at: ["cpu.cu", "io.ssd"], label: "场景：读 Main.class", text: "要看什么过程：Java 调用 read 读一个从没读过的文件，数据怎么从 SSD 到程序手里，CPU 在这期间做什么。②–⑨ 是第一次读，⑩ 是第二次" },
+          { at: ["cpu.cu", "cpu.pc"], label: "read 进内核", text: "用户态不能碰硬件，只能发系统调用（L05a 的陷阱）。参数是文件描述符、放到哪、读多少" },
+          { from: "cpu.cu", to: "mem.dram", label: "内核查页缓存", text: "先看内存里有没有这个文件的副本。第一次读，没有" },
+          { from: "cpu.cu", to: "io.ssd", label: "内核命令 SSD", text: "内核告诉 SSD：读这几块，放到内存的这个位置。下完命令就不管了" },
+          { from: "cpu.reg", to: "mem.dram", label: "线程下核", text: "线程标成等待，保存上下文，CPU 去跑别的线程。所以等 I/O 的线程不耗 CPU" },
+          { from: "io.ssd", to: "io.dma", label: "SSD 交出数据", text: "SSD 读好数据，交给 DMA 搬运" },
+          { from: "io.dma", to: "mem.dram", label: "DMA 写进页缓存", text: "经 I/O 总线、I/O 桥、系统总线直接写进内存，数据不经过 CPU 的寄存器" },
+          { from: "io.ssd", to: "irq.ctrl", label: "SSD 发中断", text: "搬完了，通知 CPU。内核处理中断，把线程标成可以运行" },
+          { from: "mem.dram", to: "cpu.reg", label: "拷给程序", text: "线程重新上核，内核把数据从页缓存复制到程序的缓冲区，read 返回字节数" },
+          { from: "cpu.cu", to: "mem.dram", label: "第二次读直接命中", text: "再读同一个文件，③ 就找到了，跳过 ④–⑧。实验里 500MB 的文件，第二遍快了 3 倍多" }
+        ]
+      },
+      {
+        name: "write 返回了，断电还是丢",
+        group: "推论二：写进缓存就返回",
+        hint: "为什么需要 fsync",
+        steps: [
+          { at: ["cpu.cu", "mem.dram"], label: "场景：写完就断电", text: "接上一个流程：读有页缓存，写也先进页缓存。要做什么：程序 write 一条订单记录，返回成功，紧接着机器断电。期望：重启后记录还在。实际：可能没了。②–⑤ 看原因，⑥ 是修法" },
+          { from: "cpu.reg", to: "mem.dram", label: "拷进页缓存", text: "内核把数据复制进页缓存，标成脏页" },
+          { at: ["cpu.cu"], label: "write 返回成功", text: "到这里 write 就返回了。它的意思是「内核收下了」，不是「写到盘上了」。所以才这么快" },
+          { at: ["mem.dram"], label: "此刻断电就丢", text: "脏页只在内存里。只是程序崩溃的话不会丢，因为页缓存是内核的；整机断电或内核崩溃才会丢" },
+          { from: "mem.dram", to: "io.ssd", label: "稍后才写回", text: "内核过一阵（通常几秒到几十秒）才把脏页交给 DMA 写到 SSD" },
+          { at: ["mem.dram", "io.ssd"], label: "修：fsync", text: "这一步是修法，不是接着发生的事。在 ③ 之后调用 fsync（Java 的 FileChannel.force），等数据真正落盘才返回，代价是慢得多。Oracle 提交时等 redo 日志落盘，就是同一个道理" }
+        ]
+      }
+    ]
+  },
+  {
+    id: "L08",
+    title: "网络：一次 D365 调用的全程",
+    highlight: ["cpu.cu", "mem.dram", "io.nic", "io.bus", "io.bridge", "bus.sys", "irq.ctrl"],
+    arrows: [
+      ["io.nic", "irq.ctrl", "包到了：中断"]
+    ],
+    notes: {
+      "io.nic": "收发数据包，自己读写内存",
+      "mem.dram": "每个 socket 一个发送缓冲、一个接收缓冲",
+      "cpu.cu": "内核里的 TCP/IP 代码在这里跑"
+    },
+    explain: "为什么学：接口超时、连接卡死、数据粘在一起，先要知道数据停在哪一段。① 地基：socket 也是文件描述符，两头各有内核缓冲区，中间的网络会慢、会丢。② 推论一 = send 返回只表示放进了发送缓冲：对方收没收到、处理没处理，都不知道。③ 推论二 = 等响应的线程会一直等：必须设超时，超时后结果未知，重试要靠幂等。",
+    terms: {
+      "socket": "内核里一条连接的端点，对程序来说就是一个文件描述符，用 read / write 收发。",
+      "TCP": "把会丢、会乱的包变成可靠、有序的字节流。丢了重传，乱了重排。它只保证字节顺序，不保留每次 write 的边界。",
+      "TLS": "HTTPS 的加密层，在 TCP 之上、HTTP 之下。Java 里加解密在用户态做，内核只看到密文。",
+      "连接池": "把建好的连接留着重复用，省掉 TCP 和 TLS 握手的几次往返。",
+      "幂等": "同一个请求做一次和做多次，结果一样。常见做法是带一个业务唯一键，对方发现重复就不再处理。"
+    },
+    flows: [
+      {
+        name: "发送：请求怎么出去",
+        group: "推论一：send 返回不等于送到",
+        hint: "从 Java 到网线",
+        steps: [
+          { at: ["cpu.reg", "io.nic"], label: "场景：POST 一张订单", text: "要看什么过程：RestTemplate 把一张订单发给 D365，连接已经建好。数据在自己这台机器里经过哪些地方，send 在哪一步返回" },
+          { at: ["cpu.reg", "cpu.alu"], label: "Java 组好请求", text: "用户态：对象转成 JSON，拼上 HTTP 头，再由 TLS 加密。到这里还没碰到网络" },
+          { from: "cpu.reg", to: "mem.dram", label: "拷进发送缓冲", text: "系统调用进内核，把字节复制到这个 socket 的发送缓冲。send 到这里就可以返回了，和 L07 的 write 进页缓存是一回事" },
+          { at: ["cpu.cu"], label: "内核切包加头", text: "TCP 把字节切成段，加上序号和端口；IP 层再加上双方地址。没收到确认之前，发送缓冲里的数据留着，以备重传" },
+          { from: "cpu.cu", to: "io.nic", label: "内核通知网卡", text: "告诉网卡：包在内存的这个位置，去取" },
+          { from: "mem.dram", to: "io.nic", label: "网卡自己取包", text: "网卡用 DMA 把包读走，发到网线上。CPU 不参与搬运" },
+          { at: ["io.nic", "mem.dram"], label: "对方确认才删", text: "收到对方的 ACK，发送缓冲才腾出来。ACK 也只说明对方内核收到了，D365 有没有处理，要看 HTTP 响应" }
+        ]
+      },
+      {
+        name: "接收：线程怎么等到响应",
+        group: "推论二：等响应的线程会一直等",
+        hint: "为什么必须设超时",
+        steps: [
+          { at: ["cpu.reg", "io.nic"], label: "场景：等 D365 的响应", text: "接上一个流程：请求发出去了，线程调用 read 等响应。期望：几百毫秒后拿到结果。实际：如果响应丢了、对方卡住，线程可能永远等下去。②–⑥ 是正常过程，⑦ 是响应没来的情况，⑧ 是修法" },
+          { from: "cpu.reg", to: "mem.dram", label: "缓冲空，线程下核", text: "接收缓冲里没有数据，线程保存上下文、让出 CPU。线程池里的这个线程就这么占着" },
+          { from: "io.nic", to: "mem.dram", label: "网卡写进内存", text: "响应包到了，网卡用 DMA 直接写进内核预先准备好的缓冲区" },
+          { from: "io.nic", to: "irq.ctrl", label: "网卡发中断", text: "通知 CPU 有包到了。流量大时内核会改成一次处理一批，免得中断太多" },
+          { from: "irq.ctrl", to: "cpu.cu", label: "内核拆包排队", text: "检查、排序、拼成连续的字节，按端口找到对应的 socket，放进它的接收缓冲，再把等待的线程标成可运行" },
+          { from: "mem.dram", to: "cpu.reg", label: "read 拿到字节", text: "线程重新上核，把字节复制到用户态，解密、解析 HTTP。一次 read 拿到的可能是半个响应，也可能多次 write 的内容粘在一起，要按 HTTP 的长度字段切分" },
+          { at: ["mem.dram"], label: "包不来就一直等", text: "如果响应一直不来，⑥ 就不会发生。TCP 不会主动告诉你对方已经没了，很多 Java 客户端默认的读超时是无限" },
+          { at: ["cpu.reg", "io.nic"], label: "修：超时 + 幂等", text: "这一步是修法，不是接着发生的事。连接超时、读超时都要显式设置。但读超时只说明「没等到」，订单可能已经建了，所以重试前要带业务唯一键，让对方能认出重复" }
+        ]
+      }
+    ]
+  },
+  {
+    id: "L10",
+    title: "JVM 映射：Java 代码落在哪里",
+    view: "mem",
+    highlight: ["vm.stack", "vm.heap", "vm.mmap", "cpu.pc", "cpu.reg"],
+    arrows: [
+      ["vm.stack", "vm.heap", "引用 = 一个地址"],
+      ["vm.mmap", "cpu.pc", "执行 JIT 代码"]
+    ],
+    notes: {
+      "vm.stack": "局部变量、返回地址",
+      "vm.heap": "new 出来的都在这里，多线程共享",
+      "vm.mmap": "类信息、JIT 机器码、libjvm.so"
+    },
+    explain: "为什么学：OOM、GC 停顿、启动慢，要知道 Java 的每样东西在机器上是什么。① 地基：JVM 就是一个普通进程，前面各课全部适用。② 推论一 = 对象在堆，引用在栈：引用只是一个地址，方法返回后对象可能就没人指向了。③ 推论二 = 字节码不是机器指令：先解释执行，跑得多了 JIT 才编译。④ 推论三 = 堆会满：GC 从栈出发找活的，搬对象时要停线程。",
+    terms: {
+      "字节码": "javac 的输出，给 JVM 看的指令，和 CPU 型号无关。CPU 不能直接执行。",
+      "JIT": "运行时编译器。HotSpot 先用 C1 快速编译，跑得更多再用 C2 深度优化。",
+      "元空间": "存类的结构、方法字节码等。在堆外，用本机内存，-Xmx 管不到它。",
+      "TLAB": "每个线程在堆里预先划走的一小块，分配对象只需挪一下指针，不用加锁。",
+      "安全点": "线程可以安全停下来的位置。GC 要搬对象时，先让所有 Java 线程停在安全点。",
+      "GC 根": "一定还在用的引用：各线程栈上的局部变量、静态变量等。从根出发到不了的对象就是垃圾。"
+    },
+    flows: [
+      {
+        name: "new Order() 发生了什么",
+        group: "推论一：对象在堆，引用在栈",
+        hint: "一行代码涉及三块内存",
+        steps: [
+          { at: ["vm.stack", "vm.heap"], label: "场景：Order o = new Order()", text: "要看什么过程：这一行执行完，内存里多了什么，分别在哪一块" },
+          { from: "vm.mmap", to: "cpu.reg", label: "查类信息", text: "从元空间得知 Order 对象占多少字节。第一次用到这个类时，要先加载 Order.class" },
+          { from: "cpu.reg", to: "vm.heap", label: "堆上划一块", text: "在本线程的 TLAB 里把指针往后挪，就分到了空间，然后清零、写对象头、执行构造方法。如果这一页第一次用，会触发 L06 的缺页" },
+          { from: "cpu.reg", to: "vm.stack", label: "地址存进 o", text: "o 是局部变量，在这个线程的栈帧里（JIT 之后常常只放在寄存器里）。它存的只是对象的地址" },
+          { at: ["vm.heap"], label: "其他线程也能碰", text: "栈是线程私有的，堆是共享的。把 o 交给别的线程，两边改的就是同一个对象，L09 的问题就来了" },
+          { at: ["vm.stack", "vm.heap"], label: "方法返回，o 消失", text: "栈帧弹出，o 没了。对象还在堆上，如果没有别的引用指向它，就成了垃圾，等 GC 处理" }
+        ]
+      },
+      {
+        name: "字节码怎么变成机器码",
+        group: "推论二：先解释，热了再编译",
+        hint: "为什么刚启动时慢",
+        steps: [
+          { at: ["vm.mmap", "cpu.pc"], label: "场景：sum() 被调很多次", text: "CPU 只认机器指令，.class 里却是字节码。要看什么过程：同一个方法从第一次调用到变快，中间换了几种执行方式" },
+          { from: "io.ssd", to: "vm.mmap", label: "读入字节码", text: "类加载：读 .class，校验，把字节码放进元空间。它现在只是数据，不是 CPU 能执行的指令" },
+          { from: "vm.mmap", to: "cpu.pc", label: "解释器逐条执行", text: "PC 指向的是解释器的机器码。它读一条字节码，跳到对应的处理代码，再读下一条。每条字节码要多花好几条指令" },
+          { at: ["vm.mmap"], label: "计数到阈值", text: "JVM 给方法调用和循环计数。够热了就交给后台的 JIT 线程，程序继续解释执行，不用等" },
+          { at: ["vm.mmap"], label: "JIT 写出机器码", text: "C1 先编译一版，再热一些由 C2 重新编译：把小方法内联、把变量放进寄存器、去掉多余检查。结果放在映射区的代码缓存" },
+          { from: "vm.mmap", to: "cpu.pc", label: "PC 跳到新代码", text: "之后调用 sum()，PC 直接指向编译好的机器码，走 L02 的循环。实验里同一段代码比纯解释快了 30 多倍" }
+        ]
+      },
+      {
+        name: "堆满了：一次年轻代 GC",
+        group: "推论三：堆会满",
+        hint: "停顿从哪里来",
+        steps: [
+          { at: ["vm.heap"], label: "场景：分配时没空间", text: "接上第一个流程：没人引用的对象还占着地方。要看什么过程：线程要 new 对象，年轻代已经满了。以最简单的串行 GC 为例" },
+          { at: ["cpu.pc"], label: "线程停在安全点", text: "对象马上要搬家，地址会变，所以先让所有 Java 线程停下。GC 停顿就是从这里开始计时" },
+          { from: "vm.stack", to: "vm.heap", label: "从栈出发找活的", text: "每个线程栈上的引用、静态变量是根。顺着引用一路走，走得到的就是活的。垃圾不用去找，所以垃圾再多也不会更慢" },
+          { at: ["vm.heap"], label: "活的搬到一起", text: "把活对象复制到另一块空地。耗时取决于活对象有多少，多数对象很快就死，所以通常很快" },
+          { from: "vm.heap", to: "vm.stack", label: "改掉旧地址", text: "对象搬了家，栈里和其他对象里的引用都要改成新地址。这正是必须停线程的原因" },
+          { at: ["vm.heap", "cpu.pc"], label: "整块清空，继续跑", text: "原来那块整个作废，指针拨回开头，线程恢复。一直有引用的对象永远搬不走，越积越多就是内存泄漏，最后 OOM" }
         ]
       }
     ]
