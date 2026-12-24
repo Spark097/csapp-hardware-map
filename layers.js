@@ -673,7 +673,7 @@ const LAYERS = [
       "cpu.mmu": "每次读写内存都经过它",
       "pm.pagetable": "虚拟页 → 物理页框"
     },
-    explain: "为什么学：-Xmx 设了 2G 为什么没占 2G，fork 为什么快，答案都在这里。① 地基：程序用的全是虚拟地址，MMU 按 4KB 一页查页表换成物理地址。② 推论一 = 每次访存都要查表：表在内存里太慢，用 TLB 缓存翻译结果。③ 推论二 = 页表项可以先空着：用到才触发缺页，内核再补，按需分配、写时复制、mmap 都靠它。",
+    explain: "为什么学：-Xmx 设了 2G 为什么没占 2G，进程为什么突然被杀，答案都在这里。① 假地址：程序用的是虚拟地址，查自己的页表换成物理地址，所以进程互不影响。② 用到再填：表里先空着，第一次用到才由内核分配内存，这叫缺页。③ 查表太慢：用 TLB 记住最近查过的结果。④ 写时复制：fork 只复制页表，谁写才复制哪一页。",
     terms: {
       "页 / 页框": "虚拟内存按 4KB 切成页，物理内存按 4KB 切成页框。页表记录哪一页放在哪个页框。",
       "页表": "每个进程一份，放在 DRAM 里，由内核填写、MMU 读取。x86-64 是四级，像多级目录，没用到的部分不用建。",
@@ -684,26 +684,12 @@ const LAYERS = [
     },
     flows: [
       {
-        name: "一次读内存的地址翻译",
-        group: "推论一：每次访存都要翻译",
-        hint: "正常情况，全由硬件完成",
-        steps: [
-          { at: ["vm.heap", "pm.aheap"], label: "场景：读 order.count", text: "L02 里说「按地址去 L1d 读 count」，那个地址其实是虚拟地址。要看什么过程：虚拟地址怎么换成物理地址。先看 TLB 里没有的情况" },
-          { from: "cpu.reg", to: "cpu.mmu", label: "交出虚拟地址", text: "地址分两截：高位是第几页，低 12 位是页内第几个字节（4KB = 2¹²）。只有页号需要翻译，页内位置不变" },
-          { from: "cpu.mmu", to: "cpu.tlb", label: "MMU 查 TLB", text: "TLB 存着最近用过的「页号 → 页框号」。这次没有，叫 TLB 未命中" },
-          { from: "cpu.mmu", to: "pm.pagetable", label: "MMU 查页表", text: "页表在 DRAM 里，MMU 自己去查，x86-64 最多要读四次内存。这一步是硬件做的，不进内核" },
-          { from: "pm.pagetable", to: "cpu.tlb", label: "结果存进 TLB", text: "下次再访问这一页就不用查页表。一项管 4KB，所以连续访问一整页只需要查一次" },
-          { from: "cpu.mmu", to: "pm.aheap", label: "用物理地址去读", text: "页框号拼上原来的低 12 位，就是物理地址，再按 L04 的路线查缓存、查内存" },
-          { from: "pm.aheap", to: "cpu.reg", label: "数据进寄存器", text: "程序只看到「读到了 count」，中间的翻译完全不可见。TLB 命中时，③ 之后直接到 ⑥" }
-        ]
-      },
-      {
         name: "第一次写一页：缺页",
-        group: "推论二：页表项可以先空着",
+        group: "第二步：用到再填",
         hint: "为什么 -Xmx2g 不等于占 2G",
         steps: [
-          { at: ["vm.heap", "pm.pagetable"], label: "场景：第一次写新的页", text: "接上一个流程：那里页表项是填好的。要看什么过程：JVM 向内核要了 2G 堆，内核只登记了范围，没给物理内存。现在第一次往其中一页写数据" },
-          { from: "cpu.mmu", to: "pm.pagetable", label: "页表项是空的", text: "TLB 没有，查页表，发现这一项无效" },
+          { at: ["vm.heap", "pm.pagetable"], label: "场景：第一次写新的页", text: "要看什么过程：JVM 向内核要了 2G 堆，内核只登记了范围，没给物理内存。现在第一次往其中一页写数据" },
+          { from: "cpu.mmu", to: "pm.pagetable", label: "页表项是空的", text: "CPU 里的 MMU 负责查页表。它发现这一页对应的格子是空的" },
           { from: "cpu.mmu", to: "pm.kernel", label: "触发缺页故障", text: "CPU 停下这条指令，进内核（L05a 讲的「故障」）。PC 保存的就是这条指令的地址" },
           { from: "pm.kernel", to: "pm.aheap", label: "内核给一个页框", text: "内核先查登记表：这个地址在堆的范围内，合法。于是找一个空闲页框，清零后分给它。如果不合法，就发 SIGSEGV" },
           { from: "pm.kernel", to: "pm.pagetable", label: "内核填页表项", text: "写上「这一页 → 那个页框，可读可写」" },
@@ -713,11 +699,25 @@ const LAYERS = [
         ]
       },
       {
+        name: "一次读内存的地址翻译",
+        group: "第三步：查表太慢怎么办",
+        hint: "正常情况，全由硬件完成",
+        steps: [
+          { at: ["vm.heap", "pm.aheap"], label: "场景：读 order.count", text: "接上一个流程：这一页的格子已经填好了。要看什么过程：读 count 时，虚拟地址怎么换成物理地址，TLB 在哪里省时间。先看 TLB 里没有的情况" },
+          { from: "cpu.reg", to: "cpu.mmu", label: "交出虚拟地址", text: "地址分两截：高位是第几页，低 12 位是页内第几个字节（4KB = 2¹²）。只有页号需要翻译，页内位置不变" },
+          { from: "cpu.mmu", to: "cpu.tlb", label: "MMU 查 TLB", text: "TLB 存着最近用过的「页号 → 页框号」。这次没有，叫 TLB 未命中" },
+          { from: "cpu.mmu", to: "pm.pagetable", label: "MMU 查页表", text: "页表在 DRAM 里，MMU 自己去查，x86-64 最多要读四次内存。这一步是硬件做的，不进内核" },
+          { from: "pm.pagetable", to: "cpu.tlb", label: "结果存进 TLB", text: "下次再访问这一页就不用查页表。一项管 4KB，所以连续访问一整页只需要查一次" },
+          { from: "cpu.mmu", to: "pm.aheap", label: "用物理地址去读", text: "页框号拼上原来的低 12 位，就是物理地址，再按 L04 的路线查缓存、查内存" },
+          { from: "pm.aheap", to: "cpu.reg", label: "数据进寄存器", text: "程序只看到「读到了 count」，中间的翻译完全不可见。TLB 命中时，③ 之后直接到 ⑥" }
+        ]
+      },
+      {
         name: "fork 的写时复制",
-        group: "推论二：页表项可以先空着",
+        group: "第四步：fork 为什么快",
         hint: "fork 大进程也很快的原因",
         steps: [
-          { at: ["pm.aheap", "pm.pagetable"], label: "场景：A fork 出 B", text: "接上一个流程：缺页让内核有机会「用到再办」。要看什么过程：A 占了几个 G，fork 出子进程 B 却很快返回，因为数据根本没复制。这里 A 是父进程，B 是子进程" },
+          { at: ["pm.aheap", "pm.pagetable"], label: "场景：A fork 出 B", text: "和缺页同一个思路：先不做，用到再做。要看什么过程：A 占了几个 G，fork 出子进程 B 却很快返回，因为数据根本没复制。这里 A 是父进程，B 是子进程" },
           { from: "pm.kernel", to: "pm.pagetable", label: "只复制页表", text: "B 的页表照抄 A 的，两边指向同一批物理页，并且都改成只读" },
           { at: ["pm.aheap"], label: "两边共用一页", text: "只读不写时，A 和 B 一直共用。如果 B 马上 exec，这些页一页都不用复制" },
           { from: "cpu.mmu", to: "pm.kernel", label: "B 写，触发故障", text: "B 往这一页写，页表写着只读，触发故障进内核。内核一查，这是写时复制，不是真的越权" },
