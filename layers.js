@@ -278,7 +278,7 @@ const LAYERS = [
   },
   {
     id: "L09",
-    title: "并发（一）：竞态",
+    title: "并发（一）：竞态与死锁",
     highlight: ["cpu.pc", "cpu.reg", "cpu.alu", "cache.l1d", "cache.l2", "cache.l3", "cpu.core2", "mem.dram"],
     arrows: [
       ["cpu.reg",   "cache.l1d", "写回 count"],
@@ -294,11 +294,12 @@ const LAYERS = [
       "cpu.core2": "另一核：自带寄存器+L1/L2，真并行",
       "mem.dram":  "堆共享；每个线程的栈各一份"
     },
-    explain: "为什么学：线程池、定时任务天生多线程，共享变量出错不报错，只偶尔丢数。① 怎么丢：count++ 是读、加、写三步，别的线程从中间插进来，就会互相覆盖。② 怎么修：一种是上锁不让别人进，另一种是写之前确认没人动过，也就是 CAS。③ 最好的办法：不共享，用局部变量。",
+    explain: "为什么学：线程池、定时任务天生多线程，共享变量出错不报错，只偶尔丢数。① 怎么丢：count++ 是读、加、写三步，别的线程从中间插进来，就会互相覆盖。② 怎么修：一种是上锁不让别人进，另一种是写之前确认没人动过，也就是 CAS。③ 最好的办法：不共享，用局部变量。④ 防死锁：两个线程各拿一把锁、互相等，就会永远停住，所以要按同一个顺序拿锁。",
     terms: {
       "核": "CPU 芯片里一套能独立执行指令的单元：CU、PC、寄存器、ALU 加自己的 L1/L2。多核共享 L3 和内存控制器。开了超线程（SMT）的核有两套 PC 和寄存器，能同时装两个线程，但共用 ALU 和缓存。",
       "线程": "一份执行进度：PC + 寄存器值 + 栈。不是硬件。线程比核多时，OS 用上下文切换（L05a）让它们轮流上核；等 I/O 的线程不占核。",
       "竞态": "结果取决于线程执行的先后顺序。典型是读-改-写被插入，导致丢失更新。",
+      "死锁": "几个线程各拿着一把锁，又都在等对方手里的那把，谁也不放，永远停住。Java 不会自动解开，Oracle 会让其中一方报 ORA-00060。",
       "CAS": "比较并交换：'内存里还是旧值就改成新值，否则失败'，由一条不可分割的 CPU 指令完成（x86 的 lock cmpxchg）。AtomicInteger 失败就重试，属于乐观策略。",
       "MESI": "硬件缓存一致性协议：一个核要写某个缓存行，其他核里这行的副本先作废。它让各核缓存一致，但管不到写缓冲区和寄存器。"
     },
@@ -347,6 +348,21 @@ const LAYERS = [
           { lane: 2, cross: 1, from: "cpu.core2", to: "cache.l3", label: "B CAS 失败", text: "B 也执行 CAS：内存里还是 5 吗？不是，已经是 6 了。于是什么都不写，返回失败。B 算出的 6 被丢掉，没有覆盖 A 的结果，这就是和 bug 版的区别", side: "修：synchronized / CAS" },
           { lane: 1, cross: 2, at: ["cache.l3", "cpu.core2"], label: "B 重读 6", text: "B 失败后不放弃，重新读，这次读到 6，算出 7", side: "修：synchronized / CAS" },
           { lane: 2, cross: 1, at: ["cpu.core2", "cache.l3"], label: "B CAS 6→7", text: "B 再 CAS：内存里还是 6，写成 7，成功。两次加法都算上了。代价：竞争激烈时会反复失败重试，白白消耗 CPU；只计数的话可以换 LongAdder 分散竞争", side: "修：synchronized / CAS" }
+        ]
+      },
+      {
+        name: "死锁：互相等对方放手",
+        group: "第四步：防死锁",
+        hint: "锁用错了会怎样",
+        lanes: ["核0 · 线程A", "两把锁", "核1 · 线程B"],
+        steps: [
+          { at: ["cpu.reg", "cpu.core2"], label: "场景：各要两把锁", text: "换一个问题：前面是没加锁会丢数，这里是加了锁却卡死。要做什么：A 先拿锁1 再拿锁2，B 先拿锁2 再拿锁1。期望：都能做完。实际：两个都停住，不报错。②–⑥ 看原因，⑦ 是修法" },
+          { lane: 0, cross: 1, from: "cpu.reg", to: "cache.l1d", label: "A 拿到锁1", text: "锁1 没人用，A 拿到了" },
+          { lane: 2, cross: 1, from: "cpu.core2", to: "cache.l3", label: "B 拿到锁2", text: "几乎同时，B 拿到了锁2" },
+          { lane: 0, at: ["cpu.reg"], label: "A 等锁2", text: "A 接着要锁2，在 B 手里，只能等。等的时候，锁1 还攥在手里不放" },
+          { lane: 2, at: ["cpu.core2"], label: "B 等锁1", text: "B 接着要锁1，在 A 手里，也只能等，锁2 也不放" },
+          { lane: 1, at: ["cpu.reg", "cpu.core2"], label: "谁也不放", text: "A 等 B，B 等 A，永远等下去。两个线程都不用 CPU，也不报错。jstack 会直接写出 Found one Java-level deadlock" },
+          { at: ["cpu.reg", "cpu.core2"], label: "修：按同一顺序拿", text: "这一步是修法，不是接着发生的事：两个线程都先拿锁1 再拿锁2。B 拿不到锁1 就在第一步等，手里没有锁2，A 就能做完并放手" }
         ]
       }
     ],
@@ -1109,6 +1125,73 @@ const LAYERS = [
           { at: ["vm.heap"], label: "空位互不相连", text: "每个空位只有 100 多字节，两边都是还在用的，合不成大块" },
           { from: "vm.heap", to: "pm.kernel", label: "只好再要新的", text: "200 字节放不进任何一个空位，分配器又去找内核" },
           { from: "pm.kernel", to: "pm.aheap", label: "占用继续涨", text: "旧的空位闲着，新的又占上了。Java 的堆能把活对象搬到一起，所以很少有这个问题（L10）" }
+        ]
+      }
+    ]
+  },
+  {
+    id: "L01b",
+    title: "字符编码：为什么会乱码",
+    highlight: ["mem.dram", "io.ssd", "io.nic"],
+    arrows: [
+      ["mem.dram", "io.nic", "发出去的只有字节"]
+    ],
+    notes: {
+      "mem.dram": "只存字节，不知道是什么字",
+      "io.ssd": "文件里也只有字节"
+    },
+    explain: "为什么学：系统之间传数据，名字变成怪字或问号，都是编码没对上。① 编码：一张约定好的表，规定哪个字对应哪几个字节，写和读要用同一张。② 两种乱码：怪字是读错了表，还能救；问号是表里没有这个字，已经丢了。③ 怎么防：每次转换都写明编码，统一用 UTF-8。",
+    terms: {
+      "UTF-8": "收了全世界文字的编码。英文 1 个字节，常用汉字 3 个字节。现在的默认选择。",
+      "Shift_JIS / MS932": "日文用的老编码，汉字 2 个字节。MS932 是 Windows 上的版本，多收了一些字。",
+      "BOM": "放在文件开头的几个字节，表明这个文件用的是哪种编码。Excel 靠它认出 UTF-8。"
+    },
+    flows: [
+      {
+        name: "同样的字节，读出两种字",
+        group: "第一步：字怎么变成字节",
+        hint: "乱码是怎么来的",
+        steps: [
+          { at: ["mem.dram", "io.nic"], label: "场景：传一个客户名", text: "要做什么：系统 A 把「日本」发给系统 B。期望：B 看到「日本」。实际：B 看到「譌･譛ｬ」。②–⑤ 看原因，⑥ 是修法" },
+          { from: "cpu.reg", to: "mem.dram", label: "A 按 UTF-8 转成字节", text: "日 = E6 97 A5，本 = E6 9C AC，一共 6 个字节放进内存" },
+          { from: "mem.dram", to: "io.nic", label: "发出 6 个字节", text: "网线上只有 E6 97 A5 E6 9C AC。没有说明用的是哪张表，除非你另外写上" },
+          { from: "io.nic", to: "mem.dram", label: "B 收到 6 个字节", text: "这里把 B 也画在同一张图上。字节一个都没错，到这一步数据是完好的" },
+          { from: "mem.dram", to: "cpu.reg", label: "B 按 Shift_JIS 读", text: "B 用另一张表去查，两个两个地读，就读成了别的字：譌･譛ｬ" },
+          { at: ["cpu.reg", "io.nic"], label: "修：两边写明 UTF-8", text: "这一步是修法，不是接着发生的事：发的时候在请求头写上 charset=UTF-8，读的时候写明 StandardCharsets.UTF_8，不用默认值" }
+        ]
+      }
+    ]
+  },
+  {
+    id: "L08b",
+    title: "一个线程管很多连接",
+    highlight: ["io.nic", "irq.ctrl", "mem.dram", "cpu.cu"],
+    arrows: [
+      ["io.nic", "irq.ctrl", "哪个连接来了数据"]
+    ],
+    notes: {
+      "mem.dram": "内核里：登记的连接，和有数据的名单",
+      "cpu.cu": "一个线程就能看着所有连接"
+    },
+    explain: "为什么学：Tomcat 默认 200 个工作线程，却能保持几千个连接，要知道它怎么做到。① 浪费：一个连接配一个线程，大部分线程都在干等。② epoll：把连接都登记给内核，由内核告诉你哪些有数据，一个线程就能看很多。③ 分工：少数线程看连接，工作线程处理请求，请求都很慢时才会撑不住。",
+    terms: {
+      "epoll": "Linux 的一个功能：把很多连接登记给内核，内核告诉你哪些有数据可读。Java 的 Selector 在 Linux 上用的就是它。",
+      "NIO": "Java 里支持这种写法的一组类。Tomcat 默认就用它。",
+      "工作线程": "真正跑你的 Controller 的线程。Spring Boot 里用 server.tomcat.threads.max 设置，默认 200。"
+    },
+    flows: [
+      {
+        name: "谁有数据，内核来通知",
+        group: "第二步：让内核来通知",
+        hint: "一个线程怎么看 4000 个连接",
+        steps: [
+          { at: ["cpu.pc", "io.nic"], label: "场景：4000 个连接", text: "要看什么过程：4000 个连接都连着，大部分没有数据。只用一个线程，怎么做到谁来数据就处理谁" },
+          { from: "cpu.reg", to: "mem.dram", label: "登记所有连接", text: "线程把 4000 个连接都登记给内核。每个连接只要登记一次" },
+          { at: ["cpu.pc"], label: "线程问完就睡", text: "线程问内核「谁有数据」。现在都没有，线程就让出 CPU，不占资源" },
+          { from: "io.nic", to: "irq.ctrl", label: "17 号来数据了", text: "网卡收到一个包，打断 CPU，和 L08 的过程一样" },
+          { from: "irq.ctrl", to: "cpu.cu", label: "内核收下数据", text: "内核看出这个包属于 17 号连接，放进它的接收缓冲" },
+          { from: "cpu.cu", to: "mem.dram", label: "17 号记进名单", text: "内核把 17 号记进「有数据」的名单，再叫醒那个线程" },
+          { from: "mem.dram", to: "cpu.reg", label: "线程只读 17 号", text: "线程拿到名单，直接去读 17 号，一定有数据，不用等。其他 3999 个连接碰都不用碰。读完再回到第 ③ 步" }
         ]
       }
     ]
