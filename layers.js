@@ -35,7 +35,7 @@ const LAYERS = [
       "io.timer": "时间片的来源",
       "io.ssd": "设备统一抽象为「文件」"
     },
-    explain: "一套硬件跑几十个程序，OS 用三个抽象让每个程序以为独占整机。① 文件：所有 I/O 设备都统一成字节流（open/read/write/close）。② 虚拟内存：MMU 和 TLB 把虚拟地址翻译成物理地址；页不在内存时触发缺页，由 OS 补上。③ 进程：内核在时钟中断、系统调用或 I/O 阻塞时保存当前的 PC 和寄存器，换上另一个进程的。三者关系：进程 ⊃ 虚拟内存 ⊃ 文件。",
+    explain: "为什么学：先知道操作系统替你管了什么，后面每课填一块。① 进程：让每个程序以为 CPU 是自己的，其实每次跑几毫秒就换人。② 虚拟内存：让每个程序以为内存是自己的，其实靠一张对照表隔开。③ 文件：让读写什么都一样，不用管硬件型号。④ 出场时机：纯计算时内核不参与，程序请求、硬件打断或出故障时才出场。",
     side: {
       nodes: ["进程", "处理器", "虚拟内存", "主存", "文件", "I/O 设备"],
       edges: [
@@ -72,7 +72,7 @@ const LAYERS = [
       "mem.dram":  "~200 周期 ≈ 70ns",
       "cpu.core2": "其他核心共享 L3"
     },
-    explain: "快的存储只能做小，大的存储一定慢，所以分级。小的缓存能满足大部分访问，靠的是局部性：时间局部性（刚用过的还会再用，所以留着）和空间局部性（用了 A 很快会用 A+1，所以一次取 64 字节的一整行）。平均访问时间 = 命中时间 + 未命中率 × 未命中代价；命中率只差 2 个百分点（99% 降到 97%），平均就慢约 40%。按列遍历二维数组，每次访问都跳到不同的行，几乎次次未命中。",
+    explain: "为什么学：运算次数一样，换个循环顺序就能差几十倍，因为时间花在等数据上。① 为什么等：内存比 CPU 慢约 200 倍，所以中间放几层小而快的缓存。② 一次搬 64 字节：旁边的数一起搬来，挨着访问搬一次能用很多次，跳着访问搬一次只用一次。③ 写 Java 时：int[] 紧挨着最快，LinkedList 散在各处最慢。",
     terms: {
       "周期": "CPU 时钟的一拍，所有零件都按这个节拍推进。3GHz 主频下 1 个周期 ≈ 0.33ns。用周期衡量延迟，看的是 CPU 因此少干了多少拍活。内存延迟按纳秒算几十年变化不大，CPU 却越来越快，所以折算成周期越来越多，缓存也越来越重要。",
       "缓存行 64B": "缓存的搬运单位。太小：空间局部性用不上，标签开销大；太大：未命中代价高、浪费空间、容易伪共享。64B 正好等于 DDR 内存一次突发传输的数据量。"
@@ -80,7 +80,7 @@ const LAYERS = [
     flows: [
       {
         name: "读 a[0]：一级级往外找",
-        group: "推论一：常用的放近处",
+        group: "第一步：为什么要等",
         hint: "未命中一次有多贵",
         steps: [
           { at: ["cpu.reg", "mem.dram"], label: "场景：第一次读 a[0]", text: "要看什么过程：程序刚开始遍历数组，a[0] 从没读过，只在 DRAM 里。CPU 要等多久才能拿到，拿到之后 a[1] 又要多久" },
@@ -94,7 +94,7 @@ const LAYERS = [
       },
       {
         name: "按列遍历：几乎次次未命中",
-        group: "推论二：访问顺序决定快慢",
+        group: "第二步：按行走为什么快",
         hint: "同样的计算量，慢几十倍",
         steps: [
           { at: ["cache.l1d", "mem.dram"], label: "场景：按列求和", text: "接上一个流程：搬回来的 16 个数，按行走全用得上。要做什么：int[10000][10000] 求和，外层走列、内层走行。期望：计算量一样，时间也差不多。实际：慢几十倍。②–⑤ 看原因，⑥ 是修法" },
@@ -140,7 +140,7 @@ const LAYERS = [
       "cache.l1d": "切换后缓存被污染，要重新焐热",
       "io.timer":  "保证内核一定能收回 CPU"
     },
-    explain: "PC 本来由程序自己控制。异常（中断、陷阱、故障、终止）让硬件按编号查异常表，把 PC 强行改成内核处理程序的地址，同时切到内核态。系统调用是用户态进入内核的受控入口。内核在定时器中断或进程等待 I/O 时，保存当前进程的 PC 和寄存器，再换上另一个进程的，这就是上下文切换。主要代价是缓存被污染。",
+    explain: "为什么学：一个死循环的程序，内核没在运行，怎么把 CPU 抢回来。① 闹钟：定时器响时，硬件直接把 PC 改成内核代码的地址，不用程序同意。② 上下文切换：把这个程序的 PC 和寄存器存好，换上另一个的，就换了人。③ 系统调用：程序主动进内核办事，入口由内核规定。",
     terms: {
       "用户态 / 内核态": "CPU 内部的一个状态位（x86 的 CPL：0 为内核态，3 为用户态）。CU 拦截用户态的特权指令，MMU 拦截用户态对内核页的访问。进入内核态的唯一途径是异常。",
       "系统调用": "程序主动触发的陷阱，是用户态请内核办事的受控入口。",
@@ -188,7 +188,7 @@ const LAYERS = [
       "io.ssd":   "程序文件，如 /bin/ls",
       "cpu.mmu":  "exec 后换成新的页表"
     },
-    explain: "Unix 把创建进程拆成两步：fork 复制自己（寄存器、地址空间、文件表），父子进程从同一个 PC 返回，只有 rax 不同；exec 丢掉地址空间、换成新程序，PID 不变。两步之间，子进程可以先做好重定向等准备。进程 exit 后只留下 PID 和退出码，成为僵尸，等父进程 waitpid 取走后才彻底消失。",
+    explain: "为什么学：你敲的每个命令、启动的每个 Java 进程，都是这样来的。① fork：复制一个自己，父子都从同一行往下走，靠返回值分清谁是谁。② exec：把内容换成另一个程序，进程编号不变，两步之间的空档用来做准备。③ wait：进程死后留一条记录等父进程来取，没人取就是僵尸。",
     terms: {
       "fork":     "复制当前进程。调用一次返回两次：父进程得到子进程 PID，子进程得到 0。依靠写时复制（L06）所以很快。",
       "execve":   "在当前进程里换成另一个程序：地址空间重建，PC 指向新程序入口，PID 不变；成功时不会返回。",
@@ -240,7 +240,7 @@ const LAYERS = [
       "cpu.pc":    "有信号待处理时，PC 被改成处理函数的地址",
       "io.periph": "Ctrl+C 从这里开始"
     },
-    explain: "信号是内核通知进程的渠道。发送信号，就是在目标进程的结构体里把对应编号的待处理位置 1；进程每次即将从内核返回用户态时，内核检查这些位，有待处理的信号就先执行默认动作、忽略，或者跳到自定义处理函数。SIGKILL 和 SIGSTOP 无法拦截。SIGTERM 可以拦截，JVM 收到后会执行 shutdown hook。同种信号不排队。",
+    explain: "为什么学：停服务时，用哪个信号决定了手上的订单能不能处理完。① 怎么送到：内核先在目标进程的记录上打勾，等它从内核回到自己代码时再处理。② 能不能拦：TERM 可以拦，Java 会先执行 shutdown hook；KILL 谁都不能拦。③ 退出码：128 + 信号编号，143 是正常停止，137 是被强制杀掉。",
     terms: {
       "信号": "内核发给进程的一个编号通知。发送 = 把待处理位置 1；接收 = 返回用户态前检查这些位。",
       "SIGTERM 与 SIGKILL": "TERM 可以拦截，用于优雅退出（会执行 shutdown hook）；KILL 由内核直接终止进程，进程的任何代码都不会运行。",
@@ -278,10 +278,10 @@ const LAYERS = [
   },
   {
     id: "L09",
-    title: "并发：多核、竞态与可见性",
+    title: "并发（一）：竞态",
     highlight: ["cpu.pc", "cpu.reg", "cpu.alu", "cache.l1d", "cache.l2", "cache.l3", "cpu.core2", "mem.dram"],
     arrows: [
-      ["cpu.reg",   "cache.l1d", "写缓冲区（在 L1d 之前）"],
+      ["cpu.reg",   "cache.l1d", "写回 count"],
       ["cpu.core2", "cache.l3",  "另一核同时读写"],
       ["cache.l2",  "cache.l3",  "MESI：各核缓存保持一致"]
     ],
@@ -289,28 +289,23 @@ const LAYERS = [
       "cpu.pc":    "一核一刻一个线程（超线程核是两套）",
       "cpu.reg":   "每个线程一份：count++ 各算各的",
       "cpu.alu":   "add 只改寄存器，不改内存",
-      "cache.l1d": "每核独有；写缓冲区在它前面，MESI 管不到",
+      "cache.l1d": "每核独有",
       "cache.l3":  "多核共享",
       "cpu.core2": "另一核：自带寄存器+L1/L2，真并行",
       "mem.dram":  "堆共享；每个线程的栈各一份"
     },
-    explain: "为什么学：线程池、定时任务天生多线程，共享变量出错不报错，只偶尔丢数或卡死。① 地基：线程会交错或同时跑；每个核有私有寄存器和写缓冲；单线程结果不变就可改顺序。② 推论一 = count++ 的读改写能被插进来：丢数，用 synchronized 或 CAS。③ 推论二 = 写方晚到或换序，读方被 JIT 改成只读一次：另一核读到旧值，用 volatile 或锁建立 happens-before。",
+    explain: "为什么学：线程池、定时任务天生多线程，共享变量出错不报错，只偶尔丢数。① 怎么丢：count++ 是读、加、写三步，别的线程从中间插进来，就会互相覆盖。② 怎么修：一种是上锁不让别人进，另一种是写之前确认没人动过，也就是 CAS。③ 最好的办法：不共享，用局部变量。",
     terms: {
       "核": "CPU 芯片里一套能独立执行指令的单元：CU、PC、寄存器、ALU 加自己的 L1/L2。多核共享 L3 和内存控制器。开了超线程（SMT）的核有两套 PC 和寄存器，能同时装两个线程，但共用 ALU 和缓存。",
       "线程": "一份执行进度：PC + 寄存器值 + 栈。不是硬件。线程比核多时，OS 用上下文切换（L05a）让它们轮流上核；等 I/O 的线程不占核。",
       "竞态": "结果取决于线程执行的先后顺序。典型是读-改-写被插入，导致丢失更新。",
-      "写缓冲区": "夹在寄存器和 L1d 之间的队列：核写数据时先放这里，不用等写进缓存就继续往下执行。它还不算进了缓存，所以 MESI 管不到，别的核暂时看不到这次写入。底图没有单独元件，用 寄存器→L1d 的箭头表示。",
-      "JIT": "Java 的即时编译器：把常跑的代码编译成机器码并优化。它只保证单线程结果不变，所以可能把循环里的读挪到循环外、只读一次。",
-      "指令重排": "编译器或 CPU 为了跑得快，调换没有依赖关系的读写顺序。单线程看不出区别，另一个线程却可能看到「后写的先到」。",
       "CAS": "比较并交换：'内存里还是旧值就改成新值，否则失败'，由一条不可分割的 CPU 指令完成（x86 的 lock cmpxchg）。AtomicInteger 失败就重试，属于乐观策略。",
-      "内存屏障": "一条指令，要求屏障前的读写先完成、不得跨过屏障重排。volatile 写之前、volatile 读之后都会插入。",
-      "happens-before": "Java 的可见性规则：A 在交接点（volatile 写、解锁、线程结束、Future 完成）之前做的事，B 在对应交接点（volatile 读、加锁、join、get）之后一定看得到。",
       "MESI": "硬件缓存一致性协议：一个核要写某个缓存行，其他核里这行的副本先作废。它让各核缓存一致，但管不到写缓冲区和寄存器。"
     },
     flows: [
       {
         name: "先看懂：「其他核心」里有什么",
-        group: "铺垫",
+        group: "第一步：是怎么丢的",
         hint: "线程 A、B 分别在哪个核，各有什么",
         steps: [
           { at: ["cpu.cu", "cpu.reg", "cache.l2", "cpu.core2"], label: "场景", text: "要做什么：先认清图上「核 0」虚线框和「其他核心」长条分别是什么。为什么：后面的流程里线程 A 在核 0、线程 B 在其他核心，问题都出在两个核各有一套寄存器和缓存。②–⑦ 拆开看一个核，⑧ 回到并发", side: "地基：每核私有寄存器和写缓冲" },
@@ -325,11 +320,11 @@ const LAYERS = [
       },
       {
         name: "count++ 丢失更新（两个核）",
-        group: "问题一：竞态（两个线程同时改）",
+        group: "第一步：是怎么丢的",
         hint: "出错过程",
         lanes: ["核0 · 线程A", "共享的 count", "核1 · 线程B"],
         steps: [
-          { at: ["cpu.reg", "cpu.core2"], label: "场景：两线程各做一次 count++", text: "接上一个流程：A、B 各在一个核上、各有一套寄存器。问题一就出在这里。要做什么：两个线程同时对共享变量 count 各做一次 count++。期望：count 从 5 变成 7。实际：可能只变成 6，少加了一次。②–⑦ 看原因，⑧ 是修法", side: "地基：线程交错或同时跑" },
+          { at: ["cpu.reg", "cpu.core2"], label: "场景：两线程各做一次 count++", text: "接上一个流程：A、B 各在一个核上、各有一套寄存器。丢数就出在这里。要做什么：两个线程同时对共享变量 count 各做一次 count++。期望：count 从 5 变成 7。实际：可能只变成 6，少加了一次。②–⑦ 看原因，⑧ 是修法", side: "地基：线程交错或同时跑" },
           { lane: 1, cross: 0, from: "cache.l1d", to: "cpu.reg", label: "A load 5", text: "线程 A 把 count=5 读进核 0 的寄存器", side: "地基：每核私有寄存器和写缓冲" },
           { lane: 1, cross: 2, from: "cache.l3", to: "cpu.core2", label: "B load 5", text: "几乎同时，核 1 上的线程 B 也读到 5（A 还没写回）。B 其实先查核 1 自己的 L1d/L2，没命中才到 L3，底图把这段折叠在长条里了", side: "读-改-写可被插入" },
           { lane: 0, at: ["cpu.alu", "cpu.reg"], label: "A add→6", text: "A 在自己的寄存器里算出 6，内存里仍是 5", side: "读-改-写可被插入" },
@@ -341,7 +336,7 @@ const LAYERS = [
       },
       {
         name: "CAS 怎么做到不丢数",
-        group: "问题一：竞态（两个线程同时改）",
+        group: "第二步：怎么修",
         hint: "修好后怎么跑",
         lanes: ["核0 · 线程A", "共享的 count", "核1 · 线程B"],
         steps: [
@@ -352,48 +347,6 @@ const LAYERS = [
           { lane: 2, cross: 1, from: "cpu.core2", to: "cache.l3", label: "B CAS 失败", text: "B 也执行 CAS：内存里还是 5 吗？不是，已经是 6 了。于是什么都不写，返回失败。B 算出的 6 被丢掉，没有覆盖 A 的结果，这就是和 bug 版的区别", side: "修：synchronized / CAS" },
           { lane: 1, cross: 2, at: ["cache.l3", "cpu.core2"], label: "B 重读 6", text: "B 失败后不放弃，重新读，这次读到 6，算出 7", side: "修：synchronized / CAS" },
           { lane: 2, cross: 1, at: ["cpu.core2", "cache.l3"], label: "B CAS 6→7", text: "B 再 CAS：内存里还是 6，写成 7，成功。两次加法都算上了。代价：竞争激烈时会反复失败重试，白白消耗 CPU；只计数的话可以换 LongAdder 分散竞争", side: "修：synchronized / CAS" }
-        ]
-      },
-      {
-        name: "停止标志读不到（可见性）",
-        group: "问题二：可见性（一个写，一个读）",
-        hint: "出错过程",
-        lanes: ["核0 · 线程A", "缓存 / 内存", "核1 · 线程B"],
-        steps: [
-          { at: ["cpu.reg", "cpu.core2"], label: "场景：A 想让 B 停下", text: "换一个问题：前面是两个线程同时改，这里是一个写、一个读。要做什么：主线程 A 想让后台线程 B 停下，B 跑 while (!stop) {}，A 过一会儿执行 stop = true。期望：B 看到 true 就退出循环。实际：B 可能永远停不下来，程序卡死。②–⑤ 看原因，⑥ 是修法", side: "地基：每核私有寄存器和写缓冲" },
-          { lane: 1, cross: 2, from: "cache.l3", to: "cpu.core2", label: "B 读到 false", text: "线程 B 执行 while (!stop) {}，第一次读到 false。JIT 发现循环里没人改 stop，于是只读这一次，之后一直用寄存器里的 false", side: "读方：JIT 只读一次" },
-          { lane: 0, cross: 1, from: "cpu.reg", to: "cache.l1d", label: "A 写 true", text: "线程 A 执行 stop = true；写入先进核 0 的写缓冲区。它在 L1d 之前，还不算进缓存，所以 MESI 也看不到，稍后才进 L1d", side: "写方：写入晚到或被换序" },
-          { lane: 1, at: ["cache.l1d", "cache.l3"], label: "写入进 L1d", text: "写入落到 L1d 后 MESI 才开始起作用：让核 1 里这一行的旧副本作废。所以缓存是一致的，问题出在缓存前面（写缓冲区）和核里面（寄存器）", side: "写方：写入晚到或被换序" },
-          { lane: 2, at: ["cpu.core2"], label: "B 只看寄存器", text: "A 的写入早已到了缓存，但 B 不再去缓存读 stop（所以这一步和缓存之间没有箭头），一直看自己寄存器里那份 false。B 并没有停，而是在原地空转，循环永不结束", side: "可见性：读到旧值或乱序" },
-          { at: ["cpu.reg", "cpu.core2"], label: "修：给 stop 加 volatile", text: "这一步是修法，不是接着发生的事：回到 ② 之前，把 stop 声明为 volatile（private volatile boolean stop）。效果：写后插屏障，写缓冲先排空；读时必须真读、不许用寄存器缓存。下一个流程看加了以后怎么跑。或者读写两侧都在同一把锁里；submit→Future.get 的写法天然安全，因为 get 本身就是交接点", side: "修：volatile / 锁 / get" }
-        ]
-      },
-      {
-        name: "volatile 怎么让 B 停下",
-        group: "问题二：可见性（一个写，一个读）",
-        hint: "修好后怎么跑",
-        lanes: ["核0 · 线程A", "缓存 / 内存", "核1 · 线程B"],
-        steps: [
-          { at: ["cpu.reg", "cpu.core2"], label: "场景：stop 加了 volatile 再跑", text: "接上一个流程：B 只看寄存器，永远停不下来。这次给 stop 加上 volatile 再跑一遍。要做什么：同样的程序，只把声明改成 private volatile boolean stop。期望：A 写 true 后 B 很快退出。这次确实退出了。②–⑥ 看 volatile 改了哪两处", side: "修：volatile / 锁 / get" },
-          { lane: 1, cross: 2, from: "cache.l3", to: "cpu.core2", label: "B 读到 false", text: "B 第一轮读到 false，继续循环。因为 stop 是 volatile，JIT 不许把读挪出循环：改动一，读方每一轮都必须真的去读", side: "修：volatile / 锁 / get" },
-          { lane: 1, cross: 2, from: "cache.l3", to: "cpu.core2", label: "B 每轮都读", text: "第二轮、第三轮……B 每次都伸手去缓存读，这根箭头一直都在。对比修之前：只有第一轮有箭头", side: "修：volatile / 锁 / get" },
-          { lane: 0, cross: 1, from: "cpu.reg", to: "cache.l1d", label: "A 写 true", text: "A 执行 stop = true。改动二，写方：volatile 写之后有一道屏障，写缓冲区必须先排空，这次写入马上进 L1d", side: "修：volatile / 锁 / get" },
-          { lane: 1, at: ["cache.l1d", "cache.l3"], label: "写入进 L1d", text: "写入落到 L1d，MESI 让核 1 里这一行的旧副本作废，B 下次读会拿到新值", side: "修：volatile / 锁 / get" },
-          { lane: 1, cross: 2, at: ["cpu.core2", "cache.l3"], label: "B 读到 true", text: "B 下一轮去读，拿到 true，退出循环。两处改动缺一不可：读方每轮真读（管 JIT），写方立刻排空（管写缓冲）", side: "修：volatile / 锁 / get" }
-        ]
-      },
-      {
-        name: "重排：先写的 data 后到",
-        group: "问题二：可见性（一个写，一个读）",
-        hint: "同一个修法，还能管住先后顺序",
-        lanes: ["核0 · 线程A", "缓存 / 内存", "核1 · 线程B"],
-        steps: [
-          { at: ["cpu.reg", "cpu.core2"], label: "场景：A 备好 data 再通知 B", text: "接上一个流程：volatile 让 B 读到了 stop 的新值。可如果要传的不止一个变量呢？要做什么：A 先写 data = 42，再写 ready = true；B 看到 ready 为 true 就去读 data。期望：B 读到 42。实际：B 可能读到 0。②–⑤ 看原因，⑥ 是修法", side: "地基：单线程结果不变就可改顺序" },
-          { lane: 0, cross: 1, from: "cpu.reg", to: "cache.l1d", label: "A 写两个值", text: "A 依次执行 data = 42、ready = true。这两条写互不依赖，单线程看先后无所谓，所以编译器或 CPU 可以调换它们", side: "写方：写入晚到或被换序" },
-          { lane: 1, at: ["cache.l1d", "cache.l3"], label: "ready 先到", text: "结果 ready = true 先进了缓存，data = 42 还停在核 0 的写缓冲区里，或者被编译器排到了后面", side: "写方：写入晚到或被换序" },
-          { lane: 1, cross: 2, from: "cache.l3", to: "cpu.core2", label: "B 读到 ready", text: "B 读到 ready = true，以为数据准备好了", side: "可见性：读到旧值或乱序" },
-          { lane: 1, cross: 2, from: "cache.l3", to: "cpu.core2", label: "B 读 data=0", text: "B 接着读 data，拿到的还是 0：ready 说准备好了，数据却还没到", side: "可见性：读到旧值或乱序" },
-          { at: ["cpu.reg", "cpu.core2"], label: "修：给 ready 加 volatile", text: "这一步是修法，不是接着发生的事：把 ready 声明为 volatile。volatile 写之前的写（data = 42）不许挪到它后面；B 读到 ready = true 之后，A 在写 ready 之前做的所有事都看得到。这就是 happens-before：data 不用加 volatile，靠 ready 这个交接点捎带过去。解锁→加锁、Future.get 也是这样的交接点", side: "修：volatile / 锁 / get" }
         ]
       }
     ],
@@ -425,6 +378,72 @@ const LAYERS = [
     }
   },
   {
+    id: "L09a",
+    title: "并发（二）：可见性",
+    highlight: ["cpu.reg", "cache.l1d", "cache.l3", "cpu.core2"],
+    arrows: [
+      ["cpu.reg",  "cache.l1d", "写：先进写缓冲，稍后才到"],
+      ["cache.l3", "cpu.core2", "读：可能只读一次"]
+    ],
+    notes: {
+      "cpu.reg":   "线程 A 在这里改",
+      "cpu.core2": "线程 B 可能一直看自己寄存器里的旧值"
+    },
+    explain: "为什么学：一个线程改了变量，另一个线程可能一直看不到，程序就停不下来。① 看不到：JVM 只保证单线程的结果，所以可能只读一次，以后一直用寄存器里的旧值。② 修法：加 volatile，每次都真的去读，写完马上让别人看得到。③ 顺序：两行不相干的写可能被调换，两个线程之间要有交接点。",
+    terms: {
+      "写缓冲区": "夹在寄存器和 L1d 之间的队列：核写数据时先放这里，不用等写进缓存就继续往下执行。它还不算进了缓存，所以 MESI 管不到，别的核暂时看不到这次写入。底图没有单独元件，用 寄存器→L1d 的箭头表示。",
+      "JIT": "Java 的即时编译器：把常跑的代码编译成机器码并优化。它只保证单线程结果不变，所以可能把循环里的读挪到循环外、只读一次。",
+      "指令重排": "编译器或 CPU 为了跑得快，调换没有依赖关系的读写顺序。单线程看不出区别，另一个线程却可能看到「后写的先到」。",
+      "内存屏障": "一条指令，要求屏障前的读写先完成、不得跨过屏障重排。volatile 写之前、volatile 读之后都会插入。",
+      "happens-before": "Java 的可见性规则：A 在交接点（volatile 写、解锁、线程结束、Future 完成）之前做的事，B 在对应交接点（volatile 读、加锁、join、get）之后一定看得到。",
+      "MESI": "硬件缓存一致性协议：一个核要写某个缓存行，其他核里这行的副本先作废。它让各核缓存一致，但管不到写缓冲区和寄存器。"
+    },
+    flows: [
+      {
+        name: "停止标志读不到（可见性）",
+        group: "第一步：为什么看不到",
+        hint: "出错过程",
+        lanes: ["核0 · 线程A", "缓存 / 内存", "核1 · 线程B"],
+        steps: [
+          { at: ["cpu.reg", "cpu.core2"], label: "场景：A 想让 B 停下", text: "和 L09 不同：那里是两个线程同时改，这里是一个写、一个读。要做什么：主线程 A 想让后台线程 B 停下，B 跑 while (!stop) {}，A 过一会儿执行 stop = true。期望：B 看到 true 就退出循环。实际：B 可能永远停不下来，程序卡死。②–⑤ 看原因，⑥ 是修法" },
+          { lane: 1, cross: 2, from: "cache.l3", to: "cpu.core2", label: "B 读到 false", text: "线程 B 执行 while (!stop) {}，第一次读到 false。JIT 发现循环里没人改 stop，于是只读这一次，之后一直用寄存器里的 false" },
+          { lane: 0, cross: 1, from: "cpu.reg", to: "cache.l1d", label: "A 写 true", text: "线程 A 执行 stop = true；写入先进核 0 的写缓冲区。它在 L1d 之前，还不算进缓存，所以 MESI 也看不到，稍后才进 L1d" },
+          { lane: 1, at: ["cache.l1d", "cache.l3"], label: "写入进 L1d", text: "写入落到 L1d 后 MESI 才开始起作用：让核 1 里这一行的旧副本作废。所以缓存是一致的，问题出在缓存前面（写缓冲区）和核里面（寄存器）" },
+          { lane: 2, at: ["cpu.core2"], label: "B 只看寄存器", text: "A 的写入早已到了缓存，但 B 不再去缓存读 stop（所以这一步和缓存之间没有箭头），一直看自己寄存器里那份 false。B 并没有停，而是在原地空转，循环永不结束" },
+          { at: ["cpu.reg", "cpu.core2"], label: "修：给 stop 加 volatile", text: "这一步是修法，不是接着发生的事：回到 ② 之前，把 stop 声明为 volatile（private volatile boolean stop）。效果：写后插屏障，写缓冲先排空；读时必须真读、不许用寄存器缓存。下一个流程看加了以后怎么跑。或者读写两侧都在同一把锁里；submit→Future.get 的写法天然安全，因为 get 本身就是交接点" }
+        ]
+      },
+      {
+        name: "volatile 怎么让 B 停下",
+        group: "第二步：加 volatile",
+        hint: "修好后怎么跑",
+        lanes: ["核0 · 线程A", "缓存 / 内存", "核1 · 线程B"],
+        steps: [
+          { at: ["cpu.reg", "cpu.core2"], label: "场景：stop 加了 volatile 再跑", text: "接上一个流程：B 只看寄存器，永远停不下来。这次给 stop 加上 volatile 再跑一遍。要做什么：同样的程序，只把声明改成 private volatile boolean stop。期望：A 写 true 后 B 很快退出。这次确实退出了。②–⑥ 看 volatile 改了哪两处" },
+          { lane: 1, cross: 2, from: "cache.l3", to: "cpu.core2", label: "B 读到 false", text: "B 第一轮读到 false，继续循环。因为 stop 是 volatile，JIT 不许把读挪出循环：改动一，读方每一轮都必须真的去读" },
+          { lane: 1, cross: 2, from: "cache.l3", to: "cpu.core2", label: "B 每轮都读", text: "第二轮、第三轮……B 每次都伸手去缓存读，这根箭头一直都在。对比修之前：只有第一轮有箭头" },
+          { lane: 0, cross: 1, from: "cpu.reg", to: "cache.l1d", label: "A 写 true", text: "A 执行 stop = true。改动二，写方：volatile 写之后有一道屏障，写缓冲区必须先排空，这次写入马上进 L1d" },
+          { lane: 1, at: ["cache.l1d", "cache.l3"], label: "写入进 L1d", text: "写入落到 L1d，MESI 让核 1 里这一行的旧副本作废，B 下次读会拿到新值" },
+          { lane: 1, cross: 2, at: ["cpu.core2", "cache.l3"], label: "B 读到 true", text: "B 下一轮去读，拿到 true，退出循环。两处改动缺一不可：读方每轮真读（管 JIT），写方立刻排空（管写缓冲）" }
+        ]
+      },
+      {
+        name: "重排：先写的 data 后到",
+        group: "第三步：顺序也可能变",
+        hint: "同一个修法，还能管住先后顺序",
+        lanes: ["核0 · 线程A", "缓存 / 内存", "核1 · 线程B"],
+        steps: [
+          { at: ["cpu.reg", "cpu.core2"], label: "场景：A 备好 data 再通知 B", text: "接上一个流程：volatile 让 B 读到了 stop 的新值。可如果要传的不止一个变量呢？要做什么：A 先写 data = 42，再写 ready = true；B 看到 ready 为 true 就去读 data。期望：B 读到 42。实际：B 可能读到 0。②–⑤ 看原因，⑥ 是修法" },
+          { lane: 0, cross: 1, from: "cpu.reg", to: "cache.l1d", label: "A 写两个值", text: "A 依次执行 data = 42、ready = true。这两条写互不依赖，单线程看先后无所谓，所以编译器或 CPU 可以调换它们" },
+          { lane: 1, at: ["cache.l1d", "cache.l3"], label: "ready 先到", text: "结果 ready = true 先进了缓存，data = 42 还停在核 0 的写缓冲区里，或者被编译器排到了后面" },
+          { lane: 1, cross: 2, from: "cache.l3", to: "cpu.core2", label: "B 读到 ready", text: "B 读到 ready = true，以为数据准备好了" },
+          { lane: 1, cross: 2, from: "cache.l3", to: "cpu.core2", label: "B 读 data=0", text: "B 接着读 data，拿到的还是 0：ready 说准备好了，数据却还没到" },
+          { at: ["cpu.reg", "cpu.core2"], label: "修：给 ready 加 volatile", text: "这一步是修法，不是接着发生的事：把 ready 声明为 volatile。volatile 写之前的写（data = 42）不许挪到它后面；B 读到 ready = true 之后，A 在写 ready 之前做的所有事都看得到。这就是 happens-before：data 不用加 volatile，靠 ready 这个交接点捎带过去。解锁→加锁、Future.get 也是这样的交接点" }
+        ]
+      }
+    ]
+  },
+  {
     id: "L09b",
     title: "线程成本：线程池与虚拟线程",
     highlight: ["cpu.pc", "cpu.reg", "cache.l1d", "cache.l2", "mem.dram", "io.timer", "irq.ctrl", "io.nic"],
@@ -439,7 +458,7 @@ const LAYERS = [
       "mem.dram":  "平台线程栈约 1MB；虚拟线程栈放在堆上",
       "io.nic":    "调外部接口时大部分时间在等这里"
     },
-    explain: "为什么学：调外部接口的任务一多，开太多线程会拖垮机器，换成虚拟线程又可能把下游打爆。① 地基：Java 平台线程就是一个 OS 线程；创建要系统调用和约 1MB 栈，切换要进内核换寄存器。② 推论一 = 线程不能随便开：用线程池少建、复用。③ 推论二 = 虚拟线程阻塞时在 JVM 里卸下，不占 OS 线程：数量不再受限，但池大小顺带的限流没了，要自己加 Semaphore。",
+    explain: "为什么学：线程开太多会拖垮机器，换成虚拟线程又可能把对方压垮。① 有成本：普通线程创建要进内核，切换后缓存变冷，所以用线程池反复用。② 开多大：一直在算就约等于核数，大部分在等可以更多，再看下游能承受多少。③ 虚拟线程：等待时让出线程，可以一个任务开一个，但限流要自己加 Semaphore。",
     terms: {
       "平台线程": "Java 传统的线程（new Thread、线程池里的线程），和 OS 线程一一对应，由内核调度。",
       "上下文切换": "内核把一个线程的 PC、寄存器存进内存，再把另一个线程的装进来（L05a）。要进内核态，单次是微秒级。",
@@ -453,6 +472,8 @@ const LAYERS = [
     flows: [
       {
         name: "线程太多：一次切换要做什么",
+        group: "第一步：线程的成本",
+        hint: "为什么不是越多越快",
         steps: [
           { at: ["cpu.reg", "io.nic"], label: "场景：2000 个线程调接口", text: "要做什么：8 核机器开 2000 个平台线程同时调外部接口。期望：线程越多越快。实际：CPU 大量时间花在切换上，内存也被栈吃掉，吞吐反而下降。②–⑥ 看一次切换的开销，⑦ 是修法", side: "地基：Java 线程 = OS 线程" },
           { from: "io.timer", to: "irq.ctrl", label: "定时器到点", text: "线程 A 的时间片用完，定时器发中断（和 L05a 同一个过程）", side: "切换贵：进内核 + 缓存变冷" },
@@ -465,6 +486,8 @@ const LAYERS = [
       },
       {
         name: "虚拟线程阻塞时发生什么",
+        group: "第三步：虚拟线程",
+        hint: "等待时怎么不占线程",
         lanes: ["虚拟线程", "JVM 调度", "载体线程 C1"],
         steps: [
           { at: ["cpu.reg", "mem.dram"], label: "场景：每个任务一个虚拟线程", text: "要做什么：10000 个任务，每个开一个虚拟线程去调外部接口。期望：不用操心池大小。②–⑥ 看阻塞时载体线程怎么空出来，⑦ 是随之而来的新问题", side: "虚拟线程：阻塞时在 JVM 内卸下" },
@@ -516,7 +539,7 @@ const LAYERS = [
       "cache.l1i": "指令也在内存里，走这条路取",
       "cache.l1d": "数据走这条路"
     },
-    explain: "为什么学：看懂一行 Java 在 CPU 上变成什么，才知道哪里会被插队。① 地基：程序 = 内存里的一串机器指令，每条只做一件小事。CPU 只会循环：按 PC 取指，CU 译码，执行，PC 指向下一条。ALU 只算寄存器里的值。② 推论一 = 一行代码要拆成多条指令：count++ 是读、加、写三步，每两步之间都能被插进来。③ 推论二 = 跳转就是改写 PC：循环、方法调用、异常都靠它。",
+    explain: "为什么学：看懂一行 Java 在 CPU 上变成什么，才知道哪里会被插队。① 一个圈：CPU 按 PC 取一条指令，看懂它，执行，PC 再指向下一条。② count++ 是三步：计算只能在寄存器里做，所以要先读、再加、再写回，中间有缝。③ 跳转：直接改 PC 就能换地方执行，循环、if、方法调用都靠它。",
     terms: {
       "机器指令": "CPU 能直接执行的最小命令，本身是一串字节。每条只做一件小事：读内存、写内存、算一次、比较、跳转。",
       "指令集": "一种 CPU 认得的全部指令及编码，如 x86-64、ARM。同一份 Java 字节码，JIT 在不同机器上翻译成不同指令集的机器码（L10 详讲）。",
@@ -528,7 +551,7 @@ const LAYERS = [
     flows: [
       {
         name: "count++ 在 CPU 上怎么跑",
-        group: "推论一：一行代码 = 多条指令",
+        group: "第二步：count++ 是三条指令",
         hint: "一条指令走一圈，再看三条之间的缝",
         steps: [
           { at: ["cpu.pc", "cpu.cu", "cpu.alu"], label: "场景：执行 count++", text: "要看什么过程：Java 的 count++ 经 JIT 编译成机器指令放在内存里，CPU 一条条执行。按 CSAPP 第 12 章的写法拆成三条：load 读、add 加、store 写。②–⑤ 看第一条指令怎么走完一圈，⑥⑦ 看后两条，⑧ 回到并发" },
@@ -543,7 +566,7 @@ const LAYERS = [
       },
       {
         name: "循环：跳转就是改写 PC",
-        group: "推论二：跳转 = 改写 PC",
+        group: "第三步：循环和 if",
         hint: "PC 不只会往下走",
         steps: [
           { at: ["cpu.pc", "cpu.cu"], label: "场景：for 循环回到开头", text: "接上一个流程：那里 PC 每次都指向紧挨着的下一条。可循环要回头，if 要跳过一段。要看什么过程：for (i = 0; i < 3; i++) 编译后，循环末尾是一条比较 cmp 加一条条件跳转 jl。②–⑥ 看 CPU 怎么回到循环开头，⑦ 推广到方法调用和异常" },
