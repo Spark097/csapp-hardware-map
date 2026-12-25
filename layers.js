@@ -125,42 +125,40 @@ const LAYERS = [
     title: "异常与上下文切换",
     highlight: ["io.timer", "irq.ctrl", "cpu.cu", "cpu.pc", "cpu.reg", "cpu.mmu", "mem.dram", "cache.l1d"],
     arrows: [
-      ["io.timer", "irq.ctrl", "① 时钟中断"],
-      ["irq.ctrl", "cpu.cu",   "② 异常号 → 查异常表"],
-      ["cpu.cu",   "cpu.pc",   "③ PC = 处理程序，切到内核态"],
-      ["cpu.reg",  "mem.dram", "④ 保存 A 的上下文"],
-      ["mem.dram", "cpu.reg",  "⑤ 装入 B 的上下文"]
+      ["io.timer", "irq.ctrl", "① 定时器响了"],
+      ["irq.ctrl", "cpu.cu", "② 通知 CPU"],
+      ["cpu.cu", "cpu.pc", "③ PC 改到内核代码"],
+      ["cpu.reg", "mem.dram", "④ 存好 A 的进度"],
+      ["mem.dram", "cpu.reg", "⑤ 装上 B 的进度"]
     ],
     notes: {
-      "cpu.pc":    "被异常强行改写",
-      "cpu.reg":   "上下文随进程换进换出；模式位（x86 的 CPL）也在这里",
-      "cpu.cu":    "门卫 1：用户态执行特权指令 → 故障",
-      "cpu.mmu":   "门卫 2：页表 U/S 位，用户态访问内核页 → 故障",
-      "mem.dram":  "异常表 + 每个进程的上下文结构体",
-      "cache.l1d": "切换后缓存被污染，要重新焐热",
-      "io.timer":  "保证内核一定能收回 CPU"
+      "io.timer": "每隔几毫秒响一次",
+      "cpu.pc": "被硬件直接改掉",
+      "mem.dram": "异常表，和每个程序存好的进度"
     },
     explain: "为什么学：一个死循环的程序，内核没在运行，怎么把 CPU 抢回来。① 闹钟：定时器响时，硬件直接把 PC 改成内核代码的地址，不用程序同意。② 上下文切换：把这个程序的 PC 和寄存器存好，换上另一个的，就换了人。③ 系统调用：程序主动进内核办事，入口由内核规定。",
     terms: {
-      "用户态 / 内核态": "CPU 内部的一个状态位（x86 的 CPL：0 为内核态，3 为用户态）。CU 拦截用户态的特权指令，MMU 拦截用户态对内核页的访问。进入内核态的唯一途径是异常。",
-      "系统调用": "程序主动触发的陷阱，是用户态请内核办事的受控入口。",
-      "上下文": "进程恢复运行所需的全部状态：PC、寄存器、页表指针、打开的文件等。",
-      "时间片": "进程一次连续占用 CPU 的额度。定时器负责'多久检查一次'，时间片决定'一次最多跑多久'。Linux 没有固定长度的时间片，而是按各进程已用的 CPU 时间动态计算（6.6 起采用 EEVDF 调度算法）。"
+      "用户态 / 内核态": "CPU 的两种工作状态。普通程序在用户态，不能碰硬件、不能改页表；内核在内核态，什么都能做。只有发生异常时才会切到内核态。",
+      "系统调用": "程序主动触发一次异常，请内核代办一件事，比如读文件。",
+      "上下文": "一个程序接着跑所需要的东西：PC、寄存器，还有用哪张页表。",
+      "时间片": "一个程序一次最多连续跑多久。Linux 没有固定的长度，会按各程序已经用掉的时间来调整。"
     },
     flows: [{
       name: "定时器中断 → 进程切换",
+      group: "第一、二步：闹钟和换人",
+      hint: "内核怎么把 CPU 抢回来",
       steps: [
-        { at: ["cpu.pc", "io.timer"], label: "场景：A 是死循环", text: "要看什么过程：进程 A 在跑一个死循环，从不让出 CPU，PC 一直在它手里。内核自己没在运行，怎么把 CPU 抢回来，换成进程 B" },
-        { from: "cpu.cu",   to: "io.timer", label: "设定间隔",      text: "开机时内核设置定时器：每 4ms 响一次" },
-        { from: "io.timer", to: "irq.ctrl", label: "发中断",        text: "倒计时到 0。此刻 CPU 上正在运行的进程记为 A（被打断的一方）" },
-        { from: "irq.ctrl", to: "cpu.cu",   label: "通知 CPU",      text: "中断编号是 32" },
-        { from: "cpu.cu",   to: "mem.dram", label: "查 IDT[32]",    text: "IDTR 寄存器给出表的起始地址，加上编号找到处理程序" },
-        { from: "mem.dram", to: "cpu.pc",   label: "跳转",          text: "PC = 时钟处理程序的地址，切到内核态" },
-        { at: ["cpu.cu"],                   label: "判断时间片",    text: "内核记账：当前进程连续跑了多久？没超过额度 → 直接返回；超过额度且有别的进程在等 → 继续下一步，切换；没人等 → 照样返回" },
-        { from: "cpu.reg",  to: "mem.dram", label: "保存 A 的上下文", text: "把 CPU 里属于 A 的 PC、通用寄存器、栈指针、标志寄存器复制到 A 的结构体（task_struct），因为马上就要被 B 的值覆盖" },
-        { from: "mem.dram", to: "cpu.mmu",  label: "换成 B 的页表", text: "把页表寄存器（x86 的 CR3）改成 B 的页表地址，从此同一个虚拟地址指向 B 的物理内存（L06）。如果 B 和 A 是同一个进程的两个线程，页表相同，这一步省掉" },
-        { from: "mem.dram", to: "cpu.reg",  label: "装入 B 的上下文", text: "B 是调度器选中的下一个进程。从 B 的结构体里取出它上次被打断时保存的值，装进寄存器，返回用户态，B 接着上次停下的地方运行" },
-        { from: "cpu.cu",   to: "io.timer", label: "重置",          text: "重新开始倒计时，回到第 ③ 步，循环往复" }
+        { at: ["cpu.pc", "io.timer"], label: "场景：A 是死循环", text: "要看什么过程：程序 A 在跑死循环，从不让出 CPU。内核自己没在运行，怎么把 CPU 抢回来，换成程序 B" },
+        { from: "cpu.cu", to: "io.timer", label: "内核先定好闹钟", text: "开机时，内核就让定时器每隔几毫秒响一次。这一步早就做好了" },
+        { from: "io.timer", to: "irq.ctrl", label: "闹钟响了", text: "时间到。这时 CPU 上跑的还是 A" },
+        { from: "irq.ctrl", to: "cpu.cu", label: "通知 CPU", text: "中断控制器告诉 CPU：定时器响了。每种事件有一个编号" },
+        { from: "cpu.cu", to: "mem.dram", label: "查异常表", text: "CPU 按编号去查内核登记好的那张表：发生这件事，该跳到哪里" },
+        { from: "mem.dram", to: "cpu.pc", label: "PC 改到内核代码", text: "硬件直接改 PC，不问 A 同不同意。同时切到内核态，现在跑的是内核了" },
+        { at: ["cpu.cu"], label: "内核决定换不换", text: "A 跑得够久了，而且有别人在等，就换。否则直接回到 A，下面几步都不会发生" },
+        { from: "cpu.reg", to: "mem.dram", label: "存好 A 的进度", text: "把 PC 和寄存器抄到内存里。马上要放 B 的数，不存就丢了" },
+        { from: "mem.dram", to: "cpu.mmu", label: "换成 B 的页表", text: "从此同一个地址指向 B 的内存（L06）。如果 A 和 B 是同一个进程的两个线程，页表相同，这一步省掉" },
+        { from: "mem.dram", to: "cpu.reg", label: "装上 B 的进度", text: "把 B 上次存的 PC 和寄存器抄回来。B 从上次停下的地方接着跑，不知道自己停过" },
+        { at: ["io.timer", "cpu.pc"], label: "等下一次响", text: "几毫秒后闹钟再响，又从第 ③ 步开始。所以谁也没法一直占着 CPU" }
       ]
     }],
     side: {
@@ -182,11 +180,10 @@ const LAYERS = [
     highlight: ["cpu.pc", "cpu.reg", "mem.dram", "io.ssd", "cpu.mmu"],
     arrows: [["io.ssd", "mem.dram", "exec：载入程序文件"]],
     notes: {
-      "cpu.pc":   "fork 后父子进程的 PC 相同",
-      "cpu.reg":  "fork 后 rax 不同：父进程 = 子 PID，子进程 = 0",
-      "mem.dram": "进程表；僵尸进程只剩 PID + 退出码",
-      "io.ssd":   "程序文件，如 /bin/ls",
-      "cpu.mmu":  "exec 后换成新的页表"
+      "cpu.reg": "fork 的返回值：父得到孩子编号，子得到 0",
+      "mem.dram": "僵尸只剩一条记录",
+      "io.ssd": "程序文件，如 ls",
+      "cpu.mmu": "换成新程序的页表"
     },
     explain: "为什么学：你敲的每个命令、启动的每个 Java 进程，都是这样来的。① fork：复制一个自己，父子都从同一行往下走，靠返回值分清谁是谁。② exec：把内容换成另一个程序，进程编号不变，两步之间的空档用来做准备。③ wait：进程死后留一条记录等父进程来取，没人取就是僵尸。",
     terms: {
@@ -197,17 +194,19 @@ const LAYERS = [
     },
     flows: [{
       name: "shell 执行 ls -l",
+      group: "先看一个例子",
+      hint: "复制、换内容、收结果",
       steps: [
-        { at: ["cpu.pc", "cpu.reg"],      label: "场景：敲下 ls -l", text: "要看什么过程：你在 shell 里敲 ls -l 回车。ls 是另一个程序，shell 怎么把它跑起来，跑完又怎么回到提示符。②–④ 复制出子进程，⑤–⑦ 换成 ls，⑧–⑩ 等它结束并收尸", side: "shell（PID 100）" },
-        { at: ["cpu.pc", "cpu.cu"],       label: "fork",        text: "shell 调用 fork，通过陷阱进入内核",                side: "shell（PID 100）" },
-        { from: "cpu.reg", to: "mem.dram", label: "复制上下文", text: "复制寄存器、文件表；地址空间共享，写时才复制",    side: "shell（PID 100）" },
-        { at: ["cpu.reg"],                label: "返回两次",    text: "同一个 PC；rax：父进程 = 子 PID，子进程 = 0",    side: "子进程 101：shell 代码" },
-        { at: ["cpu.pc"],                 label: "子进程分支",  text: "子进程判断 pid==0 → 调用 execve(\"/bin/ls\")",    side: "子进程 101：shell 代码" },
-        { from: "io.ssd", to: "mem.dram", label: "exec 重建",   text: "丢掉旧地址空间，按程序文件建新的；代码按需调入", side: "子进程 101：ls 代码" },
-        { from: "mem.dram", to: "cpu.pc", label: "跳到入口",    text: "PC = ls 的入口地址，PID 不变",                   side: "子进程 101：ls 代码" },
-        { at: ["cpu.cu"],                 label: "父进程等待",  text: "父进程调用 waitpid 后阻塞，主动让出 CPU",        side: "子进程 101：ls 代码" },
-        { at: ["mem.dram"],               label: "exit → 僵尸", text: "ls 结束，内存释放，只留下 PID + 退出码",         side: "僵尸 101" },
-        { from: "mem.dram", to: "cpu.reg", label: "收尸",       text: "父进程被唤醒，waitpid 取走退出码，记录删除",     side: "消失" }
+        { at: ["cpu.pc", "cpu.reg"], label: "场景：敲下 ls -l", text: "要看什么过程：你在终端敲 ls -l。ls 是另一个程序，shell 怎么把它跑起来，跑完又怎么回到提示符。②–④ 复制，⑤–⑦ 换成 ls，⑧–⑩ 等它结束再收", side: "shell（PID 100）" },
+        { at: ["cpu.pc", "cpu.cu"], label: "shell 调用 fork", text: "请内核复制一个自己，这是一次系统调用（L05a）", side: "shell（PID 100）" },
+        { from: "cpu.reg", to: "mem.dram", label: "内核复制一份", text: "复制它跑到哪了、打开了哪些文件。内存先共用，谁写才复制哪一页（L06）", side: "shell（PID 100）" },
+        { at: ["cpu.reg"], label: "fork 返回两次", text: "现在有两个 shell，都从 fork 的下一行接着跑。父进程得到孩子的编号，子进程得到 0，靠这个分清自己是谁", side: "子进程 101：shell 代码" },
+        { at: ["cpu.pc"], label: "子进程调用 exec", text: "子进程看到自己得到 0，就去换成 ls。如果要把输出改到文件里，就在这之前改", side: "子进程 101：shell 代码" },
+        { from: "io.ssd", to: "mem.dram", label: "换成 ls 的内容", text: "旧的代码和数据都不要了，换上 ls 的。只是登记，用到才从磁盘读（L03）", side: "子进程 101：ls 代码" },
+        { from: "mem.dram", to: "cpu.pc", label: "从 ls 开头跑", text: "PC 指向 ls 的起始地址。进程编号没变，内容已经是另一个程序", side: "子进程 101：ls 代码" },
+        { at: ["cpu.cu"], label: "父进程等着", text: "shell 调用 wait，让出 CPU，等孩子结束。所以 ls 没跑完时，提示符不会出来", side: "子进程 101：ls 代码" },
+        { at: ["mem.dram"], label: "ls 结束变僵尸", text: "内存都释放了，只留一条记录：编号和退出码，等父进程来取", side: "僵尸 101" },
+        { from: "mem.dram", to: "cpu.reg", label: "父进程取走结果", text: "shell 被叫醒，拿到退出码，那条记录才删掉。提示符又出来了", side: "消失" }
       ]
     }],
     side: {
@@ -230,34 +229,35 @@ const LAYERS = [
     title: "信号",
     highlight: ["io.periph", "irq.ctrl", "cpu.cu", "cpu.pc", "mem.dram"],
     arrows: [
-      ["io.periph", "irq.ctrl", "Ctrl+C：键盘中断"],
-      ["irq.ctrl",  "cpu.cu",   "进内核：终端驱动"],
-      ["cpu.cu",    "mem.dram", "置 SIGINT 的待处理位"],
-      ["mem.dram",  "cpu.pc",   "返回用户态前检查 → 跳到处理函数"]
+      ["io.periph", "irq.ctrl", "① 按下 Ctrl+C"],
+      ["irq.ctrl", "cpu.cu", "② 进内核"],
+      ["cpu.cu", "mem.dram", "③ 打个勾"],
+      ["mem.dram", "cpu.pc", "④ 有勾，先去处理"]
     ],
     notes: {
-      "mem.dram":  "每个进程的结构体里：待处理位图、屏蔽位图、各信号的处理方式",
-      "cpu.pc":    "有信号待处理时，PC 被改成处理函数的地址",
-      "io.periph": "Ctrl+C 从这里开始"
+      "mem.dram": "每个进程的记录：有哪些信号要处理",
+      "cpu.pc": "被内核改到处理信号的代码"
     },
     explain: "为什么学：停服务时，用哪个信号决定了手上的订单能不能处理完。① 怎么送到：内核先在目标进程的记录上打勾，等它从内核回到自己代码时再处理。② 能不能拦：TERM 可以拦，Java 会先执行 shutdown hook；KILL 谁都不能拦。③ 退出码：128 + 信号编号，143 是正常停止，137 是被强制杀掉。",
     terms: {
-      "信号": "内核发给进程的一个编号通知。发送 = 把待处理位置 1；接收 = 返回用户态前检查这些位。",
+      "信号": "内核转交给进程的一个编号通知。发送就是在对方的记录上打勾，对方从内核回到自己代码时才处理。",
       "SIGTERM 与 SIGKILL": "TERM 可以拦截，用于优雅退出（会执行 shutdown hook）；KILL 由内核直接终止进程，进程的任何代码都不会运行。",
-      "不排队": "待处理状态只是一个位，同种信号来多次也只处理一次。所以 SIGCHLD 的处理函数要循环调用 waitpid。"
+      "不排队": "同一种信号只有一个勾，短时间内来几次，可能只处理一次。"
     },
     flows: [{
       name: "Ctrl+C 让 Java 优雅退出",
+      group: "第一、二步：送到和处理",
+      hint: "一次按键怎么变成 shutdown hook",
       lanes: ["键盘 / 终端", "内核", "Java 进程"],
       steps: [
-        { at: ["io.periph", "cpu.pc"], label: "场景：按 Ctrl+C 停掉 Java", text: "要看什么过程：一个 Java 程序正在终端里运行，你按下 Ctrl+C。期望：它先关连接、刷日志，再退出。键盘上的一次按键，怎么变成 JVM 里 shutdown hook 的执行" },
-        { lane: 0, cross: 1, from: "io.periph", to: "irq.ctrl", label: "按下 Ctrl+C", text: "键盘产生中断" },
-        { lane: 1,           from: "irq.ctrl",  to: "cpu.cu",   label: "进入内核",    text: "终端驱动认出 Ctrl+C，确定当前的前台进程" },
-        { lane: 1,           from: "cpu.cu",    to: "mem.dram", label: "发送信号",    text: "在 Java 进程的结构体里把 SIGINT 的待处理位置 1" },
-        { lane: 1,           at: ["cpu.cu"],                    label: "检查时机",    text: "Java 进程即将返回用户态时（中断返回、系统调用返回、被调度上 CPU），内核检查待处理位" },
-        { lane: 1, cross: 2, from: "mem.dram",  to: "cpu.pc",   label: "改写 PC",     text: "PC 改成 JVM 的信号处理函数的地址" },
-        { lane: 2,           at: ["cpu.cu"],                    label: "执行 hook",   text: "JVM 执行 shutdown hook：关闭连接池、刷新日志" },
-        { lane: 2, cross: 1, at: ["mem.dram"],                  label: "exit",        text: "进程退出，成为僵尸，等待父进程（shell）用 waitpid 收尸" }
+        { at: ["io.periph", "cpu.pc"], label: "场景：按 Ctrl+C 停掉 Java", text: "要看什么过程：Java 程序正在终端里跑，你按下 Ctrl+C。期望它先关连接、写完日志再退。一次按键，怎么变成 JVM 里的 shutdown hook" },
+        { lane: 0, cross: 1, from: "io.periph", to: "irq.ctrl", label: "按下 Ctrl+C", text: "键盘打断 CPU，和定时器响是同一种机制（L05a）" },
+        { lane: 1, from: "irq.ctrl", to: "cpu.cu", label: "内核认出来", text: "内核看到是 Ctrl+C，找到正在前台跑的程序，就是你的 Java" },
+        { lane: 1, from: "cpu.cu", to: "mem.dram", label: "内核打个勾", text: "在 Java 进程的记录上打勾：有一个 SIGINT 要处理。这时 Java 还不知道" },
+        { lane: 1, at: ["cpu.cu"], label: "回去前看一眼", text: "Java 要从内核回到自己代码时，内核先看有没有勾。有" },
+        { lane: 1, cross: 2, from: "mem.dram", to: "cpu.pc", label: "PC 改到处理处", text: "JVM 早就说好了 SIGINT 由它自己处理，所以内核把 PC 改到那段代码" },
+        { lane: 2, at: ["cpu.cu"], label: "执行 hook", text: "JVM 执行 shutdown hook：关连接池、写完日志。换成 kill -9，这一步不会发生" },
+        { lane: 2, cross: 1, at: ["mem.dram"], label: "Java 退出", text: "退出码 130，也就是 128 + 2。shell 来取走它（L05b），提示符又出来了" }
       ]
     }],
     side: {
