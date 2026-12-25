@@ -101,7 +101,7 @@
     }
     #layer-list {
       flex: 0 0 auto;
-      max-height: 48%;
+      max-height: 50%;
       overflow-y: auto;
       padding: 6px 10px;
       border-bottom: 1px solid #dfd9cc;
@@ -162,6 +162,9 @@
     #lesson-body ul, #lesson-body ol { margin: 6px 0; padding-left: 24px; }
     #lesson-body li { margin: 3px 0; }
     #lesson-body blockquote { margin: 10px 0; padding: 6px 14px; border-left: 3px solid #d97a2b; background: #f6efe4; color: #5b564d; }
+    #lesson-body details.lesson-answer { margin: 6px 0 14px; border-left: 3px solid #d97a2b; background: #f6efe4; color: #5b564d; }
+    #lesson-body details.lesson-answer summary { padding: 6px 14px; cursor: pointer; color: #9a4f12; font-size: 14px; }
+    #lesson-body details.lesson-answer div { padding: 0 14px 8px; }
     #lesson-body pre { background: #f1ede4; border: 1px solid #e4ddcf; border-radius: 6px; padding: 10px 14px; overflow-x: auto; font-size: 13px; line-height: 1.55; font-family: "SFMono-Regular", Consolas, "Microsoft YaHei Mono", monospace; }
     #lesson-body table { border-collapse: collapse; margin: 10px 0; font-size: 14px; width: 100%; }
     #lesson-body th, #lesson-body td { border: 1px solid #ddd5c6; padding: 6px 10px; text-align: left; vertical-align: top; }
@@ -816,7 +819,7 @@
     // 3. 渲染代码（第 0 课确认后冻结）
     // =========================================================================
     const LAYER_COLORS = ["#0369a1", "#c2410c", "#15803d", "#be185d", "#6d28d9", "#b45309", "#0f766e", "#b91c1c",
-      "#4338ca", "#a16207", "#047857", "#9d174d", "#1d4ed8", "#7c2d12", "#4d7c0f", "#0e7490", "#a21caf", "#92400e"];
+      "#4338ca", "#a16207", "#047857", "#9d174d", "#1d4ed8", "#7c2d12", "#4d7c0f", "#0e7490", "#a21caf", "#92400e", "#be123c"];
     const GROUP_STYLE = {
       cpu:   { fill: "#eef3f8", stroke: "#6c8ebf" },
       cache: { fill: "#edf6f5", stroke: "#5c9ead" },
@@ -2357,7 +2360,11 @@
         if (/^>\s?/.test(line)) {
           const buf = [];
           while (i < lines.length && /^>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^>\s?/, ""));
-          out.push(`<blockquote>${inlineMd(buf.join(" "))}</blockquote>`);
+          // 紧跟在「想一想」后面的引用是答案：折叠起来，点一下才显示
+          const isAnswer = /^<p><strong>想一想/.test(out[out.length - 1] || "");
+          out.push(isAnswer
+            ? `<details class="lesson-answer"><summary>先自己想，再点开看答案</summary><div>${inlineMd(buf.join(" "))}</div></details>`
+            : `<blockquote>${inlineMd(buf.join(" "))}</blockquote>`);
           continue;
         }
         if (line.trim() === "") { i++; continue; }
