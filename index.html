@@ -101,7 +101,7 @@
     }
     #layer-list {
       flex: 0 0 auto;
-      max-height: 50%;
+      max-height: 54%;
       overflow-y: auto;
       padding: 6px 10px;
       border-bottom: 1px solid #dfd9cc;
@@ -836,7 +836,7 @@
     // 3. 渲染代码（第 0 课确认后冻结）
     // =========================================================================
     const LAYER_COLORS = ["#0369a1", "#c2410c", "#15803d", "#be185d", "#6d28d9", "#b45309", "#0f766e", "#b91c1c",
-      "#4338ca", "#a16207", "#047857", "#9d174d", "#1d4ed8", "#7c2d12", "#4d7c0f", "#0e7490", "#a21caf", "#92400e", "#be123c"];
+      "#4338ca", "#a16207", "#047857", "#9d174d", "#1d4ed8", "#7c2d12", "#4d7c0f", "#0e7490", "#a21caf", "#92400e", "#be123c", "#3f6212", "#5b21b6"];
     const GROUP_STYLE = {
       cpu:   { fill: "#eef3f8", stroke: "#6c8ebf" },
       cache: { fill: "#edf6f5", stroke: "#5c9ead" },
@@ -2244,6 +2244,7 @@
           renderSideDiagram(layer.side);
           renderSidebar();
           updateLessonButton(layer.id);
+          document.getElementById("explain-wrap").scrollTop = 0;
           // 手机上说明在列表下面，点完课程直接滚过去
           if (window.matchMedia("(max-width: 760px)").matches) {
             const top = document.getElementById("explain-wrap").getBoundingClientRect().top + window.scrollY;
