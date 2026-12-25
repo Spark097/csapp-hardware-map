@@ -897,5 +897,63 @@ const LAYERS = [
         ]
       }
     ]
+  },
+  {
+    id: "L11",
+    title: "程序为什么慢，怎么查",
+    highlight: ["cpu.alu", "cpu.core2", "mem.dram", "io.nic", "io.ssd"],
+    arrows: [],
+    notes: {
+      "cpu.alu": "在算：CPU 一直忙",
+      "cpu.core2": "等锁：别的线程拿着",
+      "io.nic": "等网络：对方还没回",
+      "io.ssd": "等磁盘：还没落盘"
+    },
+    explain: "为什么学：程序慢，凭感觉改常常白改，要先弄清时间花在哪。① 在算还是在等：CPU 接近 100% 是在算，接近 0% 是在等。② 在等什么：用 jstack 看线程停在哪一行，是网络、磁盘还是锁。③ 在算哪一行：top -H 找最忙的线程，再到 jstack 里对上代码。④ 先改占时间最多的，改完重新量。",
+    terms: {
+      "real / user": "time 命令的两个结果。real 是一共过了多久，user 是 CPU 替程序算了多久。两者接近说明在算，差很多说明在等。",
+      "jstack": "JDK 自带的命令，打印一个 Java 进程里所有线程此刻停在哪一行代码。",
+      "top -H": "按线程（不是按进程）显示 CPU 占用，用来找出最忙的那个线程。",
+      "RUNNABLE": "jstack 里的线程状态。不等于正在用 CPU，等网络、等磁盘的线程也常显示成 RUNNABLE。",
+      "BLOCKED": "jstack 里的线程状态：在等一把 synchronized 锁，拿着锁的是另一个线程。"
+    },
+    flows: [
+      {
+        name: "发一张订单：时间花在哪",
+        group: "第一步：在算还是在等",
+        hint: "为什么把计算改快没有用",
+        steps: [
+          { at: ["cpu.alu", "io.nic"], label: "场景：500 张订单要 32 秒", text: "要做什么：把 500 张订单逐张发给外部接口。期望：几秒做完。实际：32 秒。②–⑥ 跟着其中一张订单走，看时间花在哪一步" },
+          { from: "mem.dram", to: "cpu.alu", label: "本地查重", text: "CPU 在内存里查这张订单有没有处理过。平均一张约 0.3 毫秒，这段时间 CPU 是忙的" },
+          { from: "cpu.reg", to: "io.nic", label: "发出请求", text: "数据交给内核和网卡（L08）。这一步很快" },
+          { at: ["cpu.pc"], label: "线程让出 CPU", text: "响应没来，线程停下等，CPU 闲着或去跑别的程序。这一等约 64 毫秒，是前面计算的 200 倍" },
+          { from: "io.nic", to: "irq.ctrl", label: "响应到了", text: "网卡发中断，内核把线程叫醒" },
+          { from: "irq.ctrl", to: "cpu.cu", label: "继续下一张", text: "同样的过程重复 500 遍，约 32 秒，几乎全是第 ④ 步的等待。所以把第 ② 步改快 10 倍，总时间还是 32 秒" }
+        ]
+      },
+      {
+        name: "四种慢，各堵在哪里",
+        group: "第二、三步：等什么、算哪行",
+        hint: "每种慢在 top 和 jstack 里的样子",
+        steps: [
+          { at: ["cpu.alu", "cpu.core2", "io.nic", "io.ssd"], label: "场景：服务变慢了", text: "接上一个流程：那次是在等网络。慢的原因不止一种，要看什么：四种慢各堵在机器的哪里，用 top 和 jstack 怎么认出来" },
+          { at: ["cpu.alu", "cpu.reg"], label: "在算：CPU 忙", text: "top 里 %CPU 接近 100%。用 top -H 找到最忙的线程，再到 jstack 里看它停在你的哪一行代码。例子里是 ArrayList.contains" },
+          { from: "cpu.reg", to: "io.nic", label: "等网络", text: "%CPU 很低。jstack 最上面是 Socket 的 read，状态却常写着 RUNNABLE，别被它骗了。等数据库也是这个样子" },
+          { from: "mem.dram", to: "io.ssd", label: "等磁盘", text: "jstack 最上面是文件的 read、write 或 force。例子里每写 4KB 就 force 一次，线程大量时间在等落盘（L07）" },
+          { at: ["cpu.core2", "mem.dram"], label: "等锁", text: "%CPU 很低。jstack 里很多线程是 BLOCKED，写着 waiting to lock 同一个编号。再搜这个编号，找到写着 locked 的线程，看它拿着锁在干什么" }
+        ]
+      },
+      {
+        name: "改对地方：32 秒变 0.8 秒",
+        group: "第四步：先改占得最多的",
+        hint: "改完要重新量",
+        steps: [
+          { at: ["cpu.alu", "io.nic"], label: "场景：两个改法选哪个", text: "接第一个流程：总共 32.3 秒，本地计算占 0.17 秒，等接口占 32.1 秒。要看什么：两种改法各省多少" },
+          { at: ["cpu.alu"], label: "只把计算改快", text: "查重从 ArrayList 换成 HashSet，0.17 秒变成 0.02 秒。总时间 32.1 秒，几乎没变。这一块最多也只能省 0.17 秒" },
+          { from: "cpu.reg", to: "io.nic", label: "一次发 50 张", text: "来回从 500 次变成 10 次，等接口从 32.1 秒变成 0.65 秒，总共约 0.8 秒" },
+          { at: ["cpu.alu", "io.nic"], label: "修：先改大头，再量", text: "这一步是修法，不是接着发生的事：先改占时间最多的那块，改完重新量，再找新的大头。现在等接口只剩 0.65 秒，本地计算才开始值得看" }
+        ]
+      }
+    ]
   }
 ];
